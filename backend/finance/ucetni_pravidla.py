@@ -11,10 +11,26 @@ _DIC = re.compile(r'^([A-Za-z]{2})')
 
 # Účtování, které účetní opisuje z předpisu.
 CESKE_DPH = '40-41'
-CESKE_KH = 'B.2-3. AUTO'
+CESKE_KH = 'B.2-3.AUTO'
 ZBOZI_MD = '504001'
-ZAHRANICNI_DPH = '05-06, 43-44'
+TUZ_ZBOZI_PREDPIS = '504001 TUZ ZBOŽÍ'
+DPH_UCET_ZAKL = '343121'
+DPH_UCET_SNIZ = '343115'
+DPH_UCET_DRUHA = '343110'
+ZAHRANICNI_DPH = '03-04, 43-44'
 ZAHRANICNI_KH = 'A.2.'
+EU_ZBOZI_PREDPIS = '504001 EU ZBOŽÍ'
+EU_DPH_UCET = '343999'
+SPOTREBA_OSTATNI_MD = '501400'
+SPOTREBA_OSTATNI_PREDPIS = '501400 REŽIE'
+KANCEL_MD = '501600'
+KANCEL_PREDPIS = '501600 KANCEL'
+HYGIEN_MD = '501610'
+HYGIEN_PREDPIS = '501610 ČISTICÍ'
+REPRE_MD = '513099'
+REPRE_PREDPIS = '513099 REPRE'
+REPRE_DPH = '000P'
+REPRE_KH = '0.0.'
 PRENESENA_DPH = '10-11'
 PRENESENA_KH = 'B.1.'
 
@@ -122,6 +138,139 @@ def _je_sluzba(folded: str) -> bool:
     return any(word in folded for word in _SLUZBY)
 
 
+def _je_zbozi_poznamka(folded: str) -> bool:
+    """Zboží, díly i servisní díly. Stejný předpis."""
+    return re.search(r'\b(zbozi|dily|dil|servis)\b', folded) is not None
+
+
+def _je_zahranicni_zbozi(folded: str, zeme: str) -> bool:
+    if zeme == 'cz':
+        return False
+    return zeme == 'zahranicni' or re.search(r'\bpartner\b', folded) is not None
+
+
+SPOTREBA_DRUHY = ('kancel', 'hygien', 'ostatni')
+
+
+def je_spotreba_poznamka(folded: str) -> bool:
+    return re.search(r'hygien|cistic|kancelarsk|\bspotreb', folded) is not None
+
+
+def uloz_volbu_spotreby(doklad, druh: str, *, potvrdit: bool) -> None:
+    """Prodejce předvyplní, účetní potvrzením pustí zápis."""
+    zvoleny = (druh or '').strip()
+    if zvoleny not in SPOTREBA_DRUHY:
+        zvoleny = ''
+    detail = dict(doklad.match_detail or {})
+    pred = detail.get('spotreba') if isinstance(detail.get('spotreba'), dict) else {}
+    detail['spotreba'] = {
+        'druh': zvoleny,
+        'navrh': pred.get('navrh') or '',
+        'potvrzeno': bool(potvrdit and zvoleny),
+    }
+    doklad.match_detail = detail
+
+
+def spotreba_ceka_potvrzeni(popis: str, dodavatel: str, spotreba) -> bool:
+    folded = bez_diakritiky(f'{popis} {dodavatel}')
+    if not je_spotreba_poznamka(folded):
+        return False
+    return not (
+        isinstance(spotreba, dict)
+        and spotreba.get('potvrzeno')
+        and spotreba.get('druh') in SPOTREBA_DRUHY
+    )
+
+
+def navrh_druhu_spotreby(folded: str) -> str:
+    if re.search(r'hygien|cistic', folded):
+        return 'hygien'
+    if 'kancelarsk' in folded:
+        return 'kancel'
+    return ''
+
+
+def _spotreba_ceka(navrh: str) -> dict:
+    return {
+        'typ': 'spotreba_ceka',
+        'ucet_md': '',
+        'clen_dph': '',
+        'clen_kh': '',
+        'popis_dokladu': '',
+        'typ_uc_op': '',
+        'dph_zakl': '',
+        'dph_sniz': '',
+        'dph_sniz2': '',
+        'jasny_predpis': False,
+        'spotreba_navrh': navrh,
+    }
+
+
+def _predpis_z_poznamky(
+    folded: str,
+    zeme: str,
+    *,
+    spotreba_druh: str = '',
+    spotreba_potvrzena: bool = False,
+) -> dict | None:
+    """Účet a předpis podle poznámky výdeje. Bez shody se použije země dodavatele."""
+    if re.search(r'\brepre\b', folded):
+        return {
+            'typ': 'repre',
+            'ucet_md': REPRE_MD,
+            'clen_dph': REPRE_DPH,
+            'clen_kh': REPRE_KH,
+            'popis_dokladu': 'Reprezentace',
+            'typ_uc_op': REPRE_PREDPIS,
+            'dph_zakl': '',
+            'dph_sniz': '',
+            'dph_sniz2': '',
+            'jasny_predpis': True,
+        }
+    if je_spotreba_poznamka(folded):
+        druh = (spotreba_druh or '').strip()
+        if spotreba_potvrzena and druh in SPOTREBA_DRUHY:
+            if druh == 'hygien':
+                return _domaci_material(HYGIEN_MD, HYGIEN_PREDPIS, 'spotreba_hygien', 'Hygienické potřeby')
+            if druh == 'kancel':
+                return _domaci_material(KANCEL_MD, KANCEL_PREDPIS, 'spotreba_kancel', 'Kancelářské potřeby')
+            return _domaci_material(
+                SPOTREBA_OSTATNI_MD, SPOTREBA_OSTATNI_PREDPIS, 'spotreba_ostatni', 'Spotřeba',
+            )
+        return _spotreba_ceka(navrh_druhu_spotreby(folded) or druh)
+    if _je_zbozi_poznamka(folded):
+        if _je_zahranicni_zbozi(folded, zeme):
+            return {
+                'typ': 'zahranicni',
+                'ucet_md': ZBOZI_MD,
+                'clen_dph': ZAHRANICNI_DPH,
+                'clen_kh': ZAHRANICNI_KH,
+                'popis_dokladu': 'Zboží',
+                'typ_uc_op': EU_ZBOZI_PREDPIS,
+                'dph_zakl': EU_DPH_UCET,
+                'dph_sniz': DPH_UCET_SNIZ,
+                'dph_sniz2': DPH_UCET_DRUHA,
+                'jasny_predpis': True,
+            }
+        return _domaci_material(ZBOZI_MD, TUZ_ZBOZI_PREDPIS, 'ceske_zbozi', 'Zboží')
+    return None
+
+
+def _domaci_material(ucet_md: str, predpis: str, typ: str, popis: str) -> dict:
+    return {
+        'typ': typ,
+        'ucet_md': ucet_md,
+        'clen_dph': CESKE_DPH,
+        'clen_kh': CESKE_KH,
+        'popis_dokladu': popis,
+        'typ_uc_op': predpis,
+        'dph_zakl': DPH_UCET_ZAKL,
+        'dph_sniz': DPH_UCET_SNIZ,
+        'dph_sniz2': DPH_UCET_DRUHA,
+        'jasny_predpis': True,
+    }
+
+
 def _je_prenesena(folded: str) -> bool:
     return any(word in folded for word in _PRENESENA)
 
@@ -165,6 +314,8 @@ def klasifikuj_prijatou(
     typ_dokl: str = 'FAKTURA',
     prim_ucet: str = '321001',
     popis_override: str = '',
+    spotreba_druh: str = '',
+    spotreba_potvrzena: bool = False,
 ) -> dict:
     """
     Suchý návrh přijaté faktury.
@@ -198,6 +349,16 @@ def klasifikuj_prijatou(
         )
 
     zeme = _zeme(ico, dic)
+    poznamka = _predpis_z_poznamky(
+        folded,
+        zeme,
+        spotreba_druh=spotreba_druh,
+        spotreba_potvrzena=spotreba_potvrzena,
+    )
+    typ_uc_op = ''
+    dph_zakl = ''
+    dph_sniz = ''
+    dph_sniz2 = ''
     if _je_prenesena(folded):
         typ = 'prenesena'
         ucet_md = ''
@@ -205,12 +366,27 @@ def klasifikuj_prijatou(
         clen_kh = PRENESENA_KH
         popis_dokladu = 'Přenesená daňová povinnost'
         jasny_predpis = False
+    elif poznamka:
+        typ = poznamka['typ']
+        ucet_md = poznamka['ucet_md']
+        clen_dph = poznamka['clen_dph']
+        clen_kh = poznamka['clen_kh']
+        popis_dokladu = poznamka['popis_dokladu']
+        typ_uc_op = poznamka['typ_uc_op']
+        dph_zakl = poznamka['dph_zakl']
+        dph_sniz = poznamka['dph_sniz']
+        dph_sniz2 = poznamka['dph_sniz2']
+        jasny_predpis = poznamka['jasny_predpis']
     elif zeme == 'zahranicni':
         typ = 'zahranicni'
         ucet_md = ZBOZI_MD
         clen_dph = ZAHRANICNI_DPH
         clen_kh = ZAHRANICNI_KH
         popis_dokladu = 'Zboží'
+        typ_uc_op = EU_ZBOZI_PREDPIS
+        dph_zakl = EU_DPH_UCET
+        dph_sniz = DPH_UCET_SNIZ
+        dph_sniz2 = DPH_UCET_DRUHA
         jasny_predpis = True
     elif zeme == 'cz' and _je_sluzba(folded):
         typ = 'ceska_sluzba'
@@ -225,6 +401,10 @@ def klasifikuj_prijatou(
         clen_dph = CESKE_DPH
         clen_kh = CESKE_KH
         popis_dokladu = 'Zboží'
+        typ_uc_op = TUZ_ZBOZI_PREDPIS
+        dph_zakl = DPH_UCET_ZAKL
+        dph_sniz = DPH_UCET_SNIZ
+        dph_sniz2 = DPH_UCET_DRUHA
         jasny_predpis = True
     else:
         typ = 'nejasny'
@@ -242,6 +422,8 @@ def klasifikuj_prijatou(
     if not jasny_predpis:
         if typ == 'nejasny':
             blokuje.append('Nejasný typ dokladu. Návrh bez zápisu.')
+        elif typ == 'spotreba_ceka':
+            blokuje.append('Spotřeba čeká na kategorii. Účetní vybere kancelář, hygienu nebo ostatní.')
         elif typ == 'prenesena':
             blokuje.append('Přenesená daňová povinnost zůstává ke kontrole.')
         else:
@@ -282,10 +464,17 @@ def klasifikuj_prijatou(
             ucet_md=ucet_md,
             clen_dph=clen_dph,
             clen_kh=clen_kh,
+            typ_uc_op=typ_uc_op,
+            dph_zakl=dph_zakl,
+            dph_sniz=dph_sniz,
+            dph_sniz2=dph_sniz2,
         )
     duvod = blokuje[0] if blokuje else 'Lze založit přijatou fakturu.'
     akce = 'zapsat' if lze else 'navrh'
-    return _vysledek(
+    doplnit_vystup = doplnit if znamy and jasny_predpis else []
+    if typ == 'spotreba_ceka' and 'spotreba_druh' not in doplnit_vystup:
+        doplnit_vystup = ['spotreba_druh', *doplnit_vystup]
+    vysledek = _vysledek(
         akce=akce,
         typ=typ,
         duvod=duvod,
@@ -293,7 +482,7 @@ def klasifikuj_prijatou(
         firma_kod=kod,
         lze=lze,
         blokuje=blokuje,
-        doplnit=doplnit if znamy and jasny_predpis else [],
+        doplnit=doplnit_vystup,
         base=base,
         vat=vat,
         total=total,
@@ -303,6 +492,15 @@ def klasifikuj_prijatou(
         clen_kh=clen_kh,
         popis_dokladu=popis_dokladu,
     )
+    if typ.startswith('spotreba'):
+        potvrzeny = spotreba_potvrzena and (spotreba_druh or '') in SPOTREBA_DRUHY and typ != 'spotreba_ceka'
+        vysledek['spotreba'] = {
+            'druh': spotreba_druh if potvrzeny else '',
+            'navrh': ((poznamka or {}).get('spotreba_navrh') or navrh_druhu_spotreby(folded) or spotreba_druh),
+            'potvrzeno': potvrzeny,
+            'ceka': typ == 'spotreba_ceka',
+        }
+    return vysledek
 
 
 def _flexi_fields(
@@ -323,6 +521,10 @@ def _flexi_fields(
     ucet_md: str,
     clen_dph: str,
     clen_kh: str,
+    typ_uc_op: str = '',
+    dph_zakl: str = '',
+    dph_sniz: str = '',
+    dph_sniz2: str = '',
 ) -> dict:
     den = (datum or '')[:10]
     splat = (splatnost or den)[:10]
@@ -337,10 +539,12 @@ def _flexi_fields(
         'datSplat': splat,
         'popis': (popis or 'Zboží')[:255],
         'bezPolozek': True,
-        'sumZklZakl': _money(base),
-        'sumDphZakl': _money(vat),
+        'sumZklZakl': '0.00' if clen_dph == REPRE_DPH else _money(base),
+        'sumDphZakl': '0.00' if clen_dph == REPRE_DPH else _money(vat),
         'sumCelkem': _money(total),
     }
+    if clen_dph == REPRE_DPH:
+        fields['sumOsv'] = _money(total)
     if firma_kod:
         fields['firma'] = f'code:{firma_kod}'
     if (ico or '').strip():
@@ -355,6 +559,14 @@ def _flexi_fields(
         fields['primUcet'] = f'code:{prim_ucet}'
     if ucet_md:
         fields['protiUcet'] = f'code:{ucet_md}'
+    if typ_uc_op:
+        fields['typUcOp'] = f'code:{typ_uc_op}'
+    if dph_zakl:
+        fields['dphZaklUcet'] = f'code:{dph_zakl}'
+    if dph_sniz:
+        fields['dphSnizUcet'] = f'code:{dph_sniz}'
+    if dph_sniz2:
+        fields['dphSniz2Ucet'] = f'code:{dph_sniz2}'
     return fields
 
 

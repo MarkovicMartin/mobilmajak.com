@@ -5,10 +5,11 @@ from datetime import date
 from django.core.management.base import BaseCommand, CommandError
 
 from finance.services import import_symplio_pokladna_file, log_finance_system
+from finance.symplio_pokladna_stav import import_stav_pokladen_file
 
 
 class Command(BaseCommand):
-    help = 'Import výdejů z historie pokladny Symplio (XLSX export)'
+    help = 'Import výdejů z historie pokladny Symplio (XLSX) a volitelně stavů hotovosti'
 
     def add_arguments(self, parser):
         parser.add_argument(
@@ -40,8 +41,14 @@ class Command(BaseCommand):
                 raise CommandError(f'input-dir neexistuje: {base}')
             files.extend(str(p) for p in sorted(base.glob('*.xlsx')))
 
-        if not files:
-            self.stdout.write(self.style.WARNING('Žádné XLSX k importu (--file nebo --input-dir)'))
+        stav_files: list[Path] = []
+        if input_dir:
+            base = Path(input_dir)
+            stav_files.extend(sorted(base.glob('stav-pokladen.json')))
+            stav_files.extend(sorted(base.glob('stav-pokladen-history.json')))
+
+        if not files and not stav_files:
+            self.stdout.write(self.style.WARNING('Žádné XLSX ani stav-pokladen.json k importu'))
             return
 
         total_created = total_updated = total_skipped = total_non_vydej = total_out_of_range = 0
@@ -102,3 +109,21 @@ class Command(BaseCommand):
             log_finance_system('symplio_pokladna_import', summary)
 
         self.stdout.write(self.style.SUCCESS(f'Hotovo: {summary}'))
+
+        for stav_path in stav_files:
+            stav = import_stav_pokladen_file(stav_path, dry_run=options['dry_run'])
+            self.stdout.write(
+                self.style.SUCCESS(
+                    f'{stav_path.name}: zůstatků {stav["saved"]}'
+                    + (' [DRY RUN]' if options['dry_run'] else '')
+                )
+            )
+            for row in stav.get('rows') or []:
+                self.stdout.write(f"  {row['label']}: {row['castka']}")
+            for label in stav.get('unknown') or []:
+                self.stdout.write(self.style.WARNING(f'  neznámá pokladna: {label}'))
+            if not options['dry_run'] and stav['saved']:
+                log_finance_system(
+                    'symplio_pokladna_stav',
+                    f"Uloženo zůstatků pokladen: {stav['saved']}",
+                )

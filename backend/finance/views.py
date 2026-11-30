@@ -895,6 +895,12 @@ def doklad_upload(request):
     except ValueError as exc:
         return _no_store_response({'error': str(exc)}, status.HTTP_400_BAD_REQUEST)
 
+    from .ucetni_pravidla import uloz_volbu_spotreby
+    from .prijata_navrh import dopln_ucetni_navrh
+    if request.data.get('spotreba_druh'):
+        uloz_volbu_spotreby(doklad, str(request.data.get('spotreba_druh') or ''), potvrdit=False)
+        dopln_ucetni_navrh(doklad)
+        doklad.save(update_fields=['match_detail', 'upraveno'])
     log_finance_audit(request, 'doklad_upload', f'polozka={polozka.id} doklad={doklad.id}')
     polozka.refresh_from_db()
     return _no_store_response({
@@ -935,6 +941,17 @@ def doklad_schvalit(request, doklad_id: int):
         doklad = FinanceDoklad.objects.select_related('naklad_polozka').get(pk=doklad_id)
     except FinanceDoklad.DoesNotExist:
         return _no_store_response({'error': 'Doklad nenalezen'}, status.HTTP_404_NOT_FOUND)
+    from .ucetni_pravidla import spotreba_ceka_potvrzeni
+    polozka = doklad.naklad_polozka
+    if spotreba_ceka_potvrzeni(
+        polozka.popis if polozka else '',
+        doklad.dodavatel_nazev or '',
+        (doklad.match_detail or {}).get('spotreba'),
+    ):
+        return _no_store_response(
+            {'error': 'Nejdřív vyberte kategorii spotřeby.'},
+            status.HTTP_400_BAD_REQUEST,
+        )
     doklad = schvalit_doklad(doklad, request.user.id)
     log_finance_audit(request, 'doklad_schvalit', f'id={doklad_id}')
     return _no_store_response(serialize_doklad(doklad, include_polozka=True))
@@ -990,7 +1007,7 @@ def doklad_zamitnout(request, doklad_id: int):
 @finance_admin_view
 def doklad_reprocess_ocr(request, doklad_id: int):
     try:
-        doklad = process_doklad_ocr(doklad_id, overwrite_empty=False)
+        doklad = process_doklad_ocr(doklad_id, overwrite_empty=False, refresh_amounts=True)
     except FinanceDoklad.DoesNotExist:
         return _no_store_response({'error': 'Doklad nenalezen'}, status.HTTP_404_NOT_FOUND)
     log_finance_audit(request, 'doklad_reprocess_ocr', f'id={doklad_id}')
@@ -1062,9 +1079,19 @@ def doklad_update(request, doklad_id: int):
             return _no_store_response({'error': 'Neplatná sazba DPH'}, status.HTTP_400_BAD_REQUEST)
 
     from .faktura_match import match_doklad_to_polozka
+    from .ucetni_pravidla import uloz_volbu_spotreby
     match = match_doklad_to_polozka(doklad, doklad.naklad_polozka)
+    predchozi_spotreba = (doklad.match_detail or {}).get('spotreba')
     doklad.match_stav = match['stav']
     doklad.match_detail = match
+    if isinstance(predchozi_spotreba, dict):
+        doklad.match_detail['spotreba'] = predchozi_spotreba
+    if 'spotreba_druh' in data:
+        uloz_volbu_spotreby(
+            doklad,
+            str(data.get('spotreba_druh') or ''),
+            potvrdit=bool(data.get('spotreba_potvrdit')) and is_finance_admin(request.user),
+        )
     from .prijata_navrh import dopln_ucetni_navrh
     dopln_ucetni_navrh(doklad)
     doklad.stav = FinanceDoklad.STAV_KE_KONTROLE

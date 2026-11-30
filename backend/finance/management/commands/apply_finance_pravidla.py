@@ -2,8 +2,13 @@ from collections import Counter
 
 from django.core.management.base import BaseCommand
 
-from finance.kategorizace import apply_builtin_rules, apply_rules_to_polozka, polozka_as_row
-from finance.models import NakladPolozka
+from finance.kategorizace import (
+    apply_builtin_rules,
+    apply_rules_to_polozka,
+    polozka_as_row,
+    seed_doplnkova_pravidla,
+)
+from finance.models import FioKategorizacniPravidlo, NakladKategorie, NakladPolozka
 
 
 class Command(BaseCommand):
@@ -20,6 +25,9 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         dry_run = options['dry_run']
+        if not dry_run:
+            created = seed_doplnkova_pravidla(FioKategorizacniPravidlo, NakladKategorie)
+            self.stdout.write(f'doplňková pravidla nová: {created}')
         if options['backfill_pravidla']:
             self._backfill_pravidla(dry_run)
             return

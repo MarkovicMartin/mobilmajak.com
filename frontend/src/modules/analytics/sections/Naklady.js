@@ -43,32 +43,40 @@ const BalanceCell = ({ snap }) => {
     );
 };
 
-const BalanceGroup = ({ title, rows, zacatek, konec, empty }) => (
-    <>
-        <tr className="naklady-balance__group">
-            <th colSpan={3}>{title}</th>
-        </tr>
-        {rows.length === 0 && (
-            <tr>
-                <td colSpan={3} className="naklady-balance__empty">{empty}</td>
-            </tr>
-        )}
-        {rows.map((row) => (
-            <tr key={`${row.typ}-${row.label}-${row.prodejna_id || ''}`}>
-                <td>{row.nazev}</td>
-                <td><BalanceCell snap={row.zacatek} /></td>
-                <td><BalanceCell snap={row.konec} /></td>
-            </tr>
-        ))}
-        {rows.length > 0 && (
-            <tr className="naklady-balance__total">
-                <td>Celkem</td>
+const BalanceGroup = ({ title, rows, zacatek, konec, empty }) => {
+    const [open, setOpen] = useState(false);
+    return (
+        <>
+            <tr
+                className="naklady-kat-row naklady-balance__summary"
+                onClick={() => setOpen((value) => !value)}
+            >
+                <td>
+                    <span className="naklady-expand" aria-hidden="true">{open ? '▾' : '▸'}</span>
+                    {' '}
+                    {title}
+                </td>
                 <td>{zacatek == null ? '—' : formatCurrency(zacatek)}</td>
                 <td>{konec == null ? '—' : formatCurrency(konec)}</td>
             </tr>
-        )}
-    </>
-);
+            {open && rows.length === 0 && (
+                <tr className="naklady-detail-row">
+                    <td colSpan={3} className="naklady-balance__empty">{empty}</td>
+                </tr>
+            )}
+            {open && rows.map((row) => (
+                <tr
+                    key={`${row.typ}-${row.label}-${row.prodejna_id || ''}`}
+                    className="naklady-detail-row"
+                >
+                    <td>{row.nazev}</td>
+                    <td><BalanceCell snap={row.zacatek} /></td>
+                    <td><BalanceCell snap={row.konec} /></td>
+                </tr>
+            ))}
+        </>
+    );
+};
 
 const Naklady = () => {
     const [filters, setFilters] = useState(() => buildInitialCelkovaFilters());
@@ -261,8 +269,21 @@ const Naklady = () => {
                                             rows={data.zustatky.pokladny || []}
                                             zacatek={data.zustatky.pokladny_zacatek}
                                             konec={data.zustatky.pokladny_konec}
-                                            empty="Stav pokladen se zatím neukládá."
+                                            empty="Zůstatek pokladen se ještě nenačetl ze Symplia."
                                         />
+                                        <tr className="naklady-balance__total">
+                                            <td>Celkem</td>
+                                            <td>
+                                                {data.zustatky.celkem_zacatek == null
+                                                    ? '—'
+                                                    : formatCurrency(data.zustatky.celkem_zacatek)}
+                                            </td>
+                                            <td>
+                                                {data.zustatky.celkem_konec == null
+                                                    ? '—'
+                                                    : formatCurrency(data.zustatky.celkem_konec)}
+                                            </td>
+                                        </tr>
                                     </tbody>
                                 </table>
                             </div>

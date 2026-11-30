@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import mimetypes
 import re
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 
 from django.conf import settings
@@ -15,6 +16,98 @@ from .secrets import get_flexi_config, is_flexi_sync_enabled
 logger = logging.getLogger(__name__)
 
 _VYDEJ_PREFIX = re.compile(r'^manu[aá]ln[ií]\s+v[yý]de[jj]\s+', re.I)
+
+
+def _pole_pokladniho_pohybu(doklad: FinanceDoklad, fa: dict) -> dict:
+    """DPH a účty na existující pokladní pohyb. Primární účet pokladny se nemění."""
+    from .ucetni_pravidla import klasifikuj_prijatou
+
+    cached = (doklad.match_detail or {}).get('flexi_adresar') or {}
+    kod = str(cached.get('kod') or '').strip() if isinstance(cached, dict) else ''
+    ocr = ((doklad.ocr_raw or {}).get('extracted') or {}) if doklad.ocr_raw else {}
+    nav = klasifikuj_prijatou(
+        dodavatel=doklad.dodavatel_nazev or '',
+        ico=doklad.dodavatel_ico or '',
+        dic=str(ocr.get('dic') or ''),
+        popis=' '.join(
+            part for part in (
+                (doklad.naklad_polozka.popis if doklad.naklad_polozka_id else ''),
+                str(ocr.get('popis') or ''),
+            )
+            if part
+        ),
+        cislo=doklad.cislo_faktury or '',
+        vs=doklad.vs or '',
+        datum=doklad.datum_vystaveni.isoformat() if doklad.datum_vystaveni else '',
+        splatnost=doklad.datum_splatnosti.isoformat() if doklad.datum_splatnosti else '',
+        castka_bez_dph=doklad.castka_bez_dph,
+        dph_castka=doklad.dph_castka,
+        castka_celkem=doklad.castka_celkem,
+        znamy=bool(kod),
+        firma_kod=kod,
+        prim_ucet='',
+        spotreba_druh=str((doklad.match_detail or {}).get('spotreba', {}).get('druh') or '')
+        if isinstance((doklad.match_detail or {}).get('spotreba'), dict) else '',
+        spotreba_potvrzena=bool(
+            isinstance((doklad.match_detail or {}).get('spotreba'), dict)
+            and (doklad.match_detail or {}).get('spotreba', {}).get('potvrzeno')
+        ),
+    )
+    src = nav.get('flexi_fields') or {}
+    fields = {
+        key: src[key]
+        for key in (
+            'sumZklZakl',
+            'sumDphZakl',
+            'sumOsv',
+            'clenDph',
+            'clenKonVykDph',
+            'protiUcet',
+            'typUcOp',
+            'dphZaklUcet',
+            'dphSnizUcet',
+            'dphSniz2Ucet',
+            'cisDosle',
+            'varSym',
+            'firma',
+        )
+        if src.get(key)
+    }
+    if not fields:
+        return {}
+    _zaokrouhleni_pokladny(fields, fa)
+    return fields
+
+
+def _zaokrouhleni_pokladny(fields: dict, fa: dict) -> None:
+    """Haléře do sumOsv, ať pokladní částka v celých korunách ve Flexi projde."""
+    cash_raw = fa.get('sumCelkem')
+    if cash_raw is None or 'sumZklZakl' not in fields or 'sumDphZakl' not in fields:
+        if cash_raw is not None:
+            fields['sumCelkem'] = cash_raw
+        return
+    cash = Decimal(str(cash_raw)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+    if fields.get('clenDph') == 'code:000P':
+        fields['sumZklZakl'] = '0.00'
+        fields['sumDphZakl'] = '0.00'
+        fields['sumDphCelkem'] = '0.00'
+        fields['sumOsv'] = f'{cash:.2f}'
+        fields['sumZklCelkem'] = f'{cash:.2f}'
+        fields['sumCelkem'] = f'{cash:.2f}'
+        return
+    base = Decimal(str(fields['sumZklZakl']))
+    vat = Decimal(str(fields['sumDphZakl']))
+    diff = (cash - (base + vat)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+    if abs(diff) > Decimal('1.00'):
+        return
+    fields['sumOsv'] = f'{diff:.2f}'
+    fields['sumZklCelkem'] = f'{(base + diff):.2f}'
+    fields['sumDphCelkem'] = f'{vat:.2f}'
+    fields['sumCelkZakl'] = f'{(base + vat):.2f}'
+    fields['sumCelkem'] = f'{cash:.2f}'
+    fields['metodaZaokrDoklK'] = 'metodaZaokr.0sazba'
+    fields['zaokrJakSumK'] = 'zaokrJak.matem'
+    fields['zaokrNaSumK'] = 'zaokrNa.jednotky'
 
 
 def _one_line(value: str) -> str:
@@ -206,6 +299,22 @@ def sync_doklad_to_flexi(doklad: FinanceDoklad) -> dict:
     flexi_id = str(fa.get('id') or '')
     if not flexi_id:
         return {'ok': False, 'error': 'Flexi vrátilo FA bez id', 'tried': tried}
+
+    if (match_meta or {}).get('evidence') == 'pokladni-pohyb':
+        pole = _pole_pokladniho_pohybu(doklad, fa)
+        if pole:
+            try:
+                client.update_record('pokladni-pohyb', flexi_id, pole)
+            except FlexiError as exc:
+                logger.warning('Flexi pokladna update failed doklad=%s: %s', doklad.id, exc.message)
+                return {
+                    'ok': False,
+                    'error': exc.message,
+                    'flexi_id': flexi_id,
+                    'matched_by': match_meta,
+                    'flexi_kod': fa.get('kod'),
+                    'tried': tried,
+                }
 
     content = path.read_bytes()
     filename = path.name

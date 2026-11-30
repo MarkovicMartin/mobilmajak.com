@@ -194,6 +194,70 @@ function writeMeta(xlsxPath, pokladna, from, to) {
   );
 }
 
+function parseAmountKc(raw) {
+  const text = String(raw || '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/\u00a0/g, ' ')
+    .replace(/Kč/gi, '')
+    .replace(/\s+/g, '')
+    .replace(',', '.');
+  if (!text) return null;
+  const n = Number(text);
+  return Number.isFinite(n) ? n : null;
+}
+
+function parseStavyPokladenHtml(html) {
+  const blocks = String(html || '').match(/<div class="table-header">[\s\S]*?<\/table>/gi) || [];
+  const rows = [];
+  for (const block of blocks) {
+    const nameMatch = block.match(/<div class="table-header">\s*([^<]+?)\s*<\/div>/i);
+    const label = nameMatch ? nameMatch[1].replace(/\s+/g, ' ').trim() : '';
+    if (!label || /^celkem$/i.test(label)) continue;
+    const fields = {};
+    const re = /<th>\s*([^<]+?)\s*<\/th>\s*<td[^>]*>\s*([\s\S]*?)\s*<\/td>/gi;
+    let m;
+    while ((m = re.exec(block))) {
+      const key = m[1].replace(/\s+/g, ' ').trim();
+      const val = parseAmountKc(m[2].replace(/<[^>]+>/g, ''));
+      if (val != null) fields[key] = val;
+    }
+    const hotovost = fields['Hotovost v pokladně'];
+    if (hotovost == null) continue;
+    rows.push({
+      label,
+      hotovost,
+      uctenky: fields['Celkem vystaveny účtenky za'] ?? null,
+      prijata_hotovost: fields['Přijatá hotovost'] ?? null,
+      karty: fields['Přijaté platby kartou'] ?? null,
+    });
+  }
+  return rows;
+}
+
+async function fetchStavyPokladen(driver) {
+  const url = `${BASE}/admin/w/Pokladna_Stavy/display/`;
+  console.log('\n→ stavy pokladen (Hotovost v pokladně)');
+  await driver.get(url);
+  await sleep(2500);
+  const html = await driver.getPageSource();
+  const rows = parseStavyPokladenHtml(html);
+  if (!rows.length) {
+    throw new Error('Widget Pokladna_Stavy nevrátil žádné stavy hotovosti');
+  }
+  const out = path.join(INBOX_DIR, 'stav-pokladen.json');
+  const payload = {
+    fetched_at: new Date().toISOString(),
+    source: 'symplio:Pokladna_Stavy',
+    rows,
+  };
+  fs.writeFileSync(out, JSON.stringify(payload, null, 2), 'utf8');
+  console.log('Staženo', out, 'pokladen', rows.length);
+  for (const row of rows) {
+    console.log(`  ${row.label}: ${row.hotovost} Kč`);
+  }
+  return rows;
+}
+
 async function main() {
   const pokladny = loadPokladny();
   if (!pokladny.length) {
@@ -262,6 +326,14 @@ async function main() {
         failed.push(pokladna);
         console.error(`Znovu selhalo ${pokladna.label}:`, err && err.message ? err.message : err);
       }
+    }
+    try {
+      // Stačí jedno přihlášení – widget vrací všechny pokladny najednou.
+      await loginForPokladna(driver, pokladny[0].store_button);
+      await fetchStavyPokladen(driver);
+    } catch (err) {
+      console.error('Selhalo stažení stavů pokladen:', err && err.message ? err.message : err);
+      process.exitCode = 1;
     }
   } finally {
     await driver.quit();

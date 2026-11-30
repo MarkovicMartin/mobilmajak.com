@@ -540,6 +540,7 @@ export const financeAPI = {
         castka_bez_dph,
         dph_castka,
         dph_sazba,
+        spotreba_druh,
     }) => {
         const form = new FormData();
         form.append('file', file);
@@ -551,6 +552,7 @@ export const financeAPI = {
         if (castka_bez_dph) form.append('castka_bez_dph', castka_bez_dph);
         if (dph_castka) form.append('dph_castka', dph_castka);
         if (dph_sazba) form.append('dph_sazba', dph_sazba);
+        if (spotreba_druh) form.append('spotreba_druh', spotreba_druh);
         const response = await api.post('/finance/doklady/upload/', form, {
             headers: { 'Content-Type': 'multipart/form-data' },
         });

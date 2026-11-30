@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import logging
+import time
 
 from .bank_accounts import OwnAccount, mark_internal_transfers, own_account
 from .fio_client import (
     FioImportNotAvailable,
+    fetch_all_balances,
     fetch_fio_identities,
     fetch_fio_periods,
 )
@@ -21,6 +23,9 @@ from .rb_status import get_rb_import_status
 from .services import log_finance_system, upsert_fio_row
 
 logger = logging.getLogger(__name__)
+
+# Fio povolí jeden request / 30 s na token. Po stažení období počkáme na /last/.
+FIO_BALANCE_RETRY_WAIT_SEC = 31
 
 
 def _own_from_fio(identities: list[dict]) -> list[OwnAccount]:
@@ -155,7 +160,15 @@ def run_bank_import(
         stats['balances'] = 0
         if not dry_run and not skip_balance:
             try:
-                stats['balances'] = _save_balances(fio_balances, FinanceZustatek.TYP_FIO)
+                balances = fio_balances
+                if not balances:
+                    # Období často nevrací closingBalance — doženeme přes /last/.
+                    time.sleep(FIO_BALANCE_RETRY_WAIT_SEC)
+                    balances = fetch_all_balances()
+                    stats['balance_source'] = 'last'
+                else:
+                    stats['balance_source'] = 'period'
+                stats['balances'] = _save_balances(balances, FinanceZustatek.TYP_FIO)
             except Exception as exc:
                 stats['balance_error'] = str(exc)
         result['fio'] = stats

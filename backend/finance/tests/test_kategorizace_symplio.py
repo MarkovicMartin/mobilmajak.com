@@ -21,6 +21,12 @@ class SymplioKategorizaceTests(TestCase):
         NakladKategorie.objects.get_or_create(
             nazev='Spotřeba prodejny', defaults={'poradi': 800, 'typ_dph': 'z_faktury'},
         )
+        NakladKategorie.objects.get_or_create(
+            nazev='Storno objednávky', defaults={'poradi': 980, 'typ_dph': 'z_faktury'},
+        )
+        NakladKategorie.objects.get_or_create(
+            nazev='Vícenáklady', defaults={'poradi': 906, 'typ_dph': 'z_faktury'},
+        )
 
     def _apply(self, popis, prodejna_id=6):
         row = {'popis': popis, 'zprava': 'Admin'}
@@ -47,6 +53,33 @@ class SymplioKategorizaceTests(TestCase):
         r = self._apply('Převod do pokladny Pokladna Lucka (id8)')
         self.assertTrue(r.ignorovat)
         self.assertEqual(r.pravidlo, 'symplio:prevod_pokladna')
+
+    def test_odvod_do_hlavni_pokladny_zustava_nezarazeny(self):
+        self.assertIsNone(self._apply('Manuální výdej odvod do hlavní pokladny'))
+        self.assertIsNone(self._apply('Manuální výdej Výdej do hlavní pokladny'))
+
+    def test_nahradni_dil_a_spotrebni(self):
+        self.assertEqual(
+            self._apply('Manuální výdej Smart stores 3125002144 náhradní díl').pravidlo,
+            'symplio:zbozi',
+        )
+        r = self._apply('Manuální výdej Teta Drogerie spotřební materiál')
+        self.assertEqual(r.pravidlo, 'symplio:spotreba')
+
+    def test_vratka_zalohy_neni_zbozi(self):
+        r = self._apply('Manuální výdej Vracení zálohy, storno zakázky 962601050')
+        self.assertEqual(r.pravidlo, 'vratka_storno')
+        self.assertFalse(r.ignorovat)
+
+    def test_fixed_zones_a_teambuilding(self):
+        self.assertEqual(
+            self._apply('Manuální výdej FIXED zones a.s. 9100043502').pravidlo,
+            'dodavatel_zbozi',
+        )
+        self.assertEqual(
+            self._apply('Manuální výdej Drift cart Olomouc, teambuilding').pravidlo,
+            'teambuilding',
+        )
 
     def test_vklad_na_ucet_ignore(self):
         r = self._apply('Manuální výdej vklad hotovosti na účet')

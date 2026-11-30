@@ -1,3 +1,21 @@
+.finance-spotreba {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    margin: 0.5rem 0;
+    font-size: 0.85rem;
+}
+
+.finance-spotreba select {
+    max-width: 280px;
+    padding: 0.35rem 0.5rem;
+}
+
+.finance-spotreba__hint {
+    color: var(--mm-text-muted, #5c6570);
+    font-size: 0.8rem;
+}
+
 .finance-module {
     padding: 1rem 1.25rem 2rem;
     max-width: 1200px;

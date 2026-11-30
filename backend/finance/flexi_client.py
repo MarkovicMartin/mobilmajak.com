@@ -144,6 +144,31 @@ class FlexiClient:
             items = [items]
         return items
 
+    def find_adresar_by_ico(self, ico: str) -> list[dict]:
+        """Adresář Flexi podle IČ. Prázdný seznam, když IČ není osm číslic."""
+        digits = re.sub(r'\D', '', ico or '')
+        if len(digits) != 8:
+            return []
+        expr = flexi_filter_expr('ic', digits)
+        url = self._url(self._company_path(f'adresar/({quote(expr, safe="")}).json'))
+        try:
+            resp = self.session.get(
+                url,
+                params={'detail': 'custom:id,kod,nazev,ic', 'limit': 5},
+                timeout=45,
+            )
+        except requests.RequestException as exc:
+            raise FlexiError(f'Flexi adresář selhal: {exc}') from exc
+        if resp.status_code >= 400:
+            raise FlexiError(
+                f'Flexi adresář HTTP {resp.status_code}: {resp.text[:300]}',
+                status_code=resp.status_code,
+            )
+        items = (resp.json().get('winstrom') or {}).get('adresar') or []
+        if isinstance(items, dict):
+            items = [items]
+        return [row for row in items if isinstance(row, dict)]
+
     def upload_priloha(
         self,
         faktura_id: str | int,
@@ -214,6 +239,31 @@ class FlexiClient:
         if not created.get('flexi_kod'):
             created['flexi_kod'] = self._faktura_kod(created['flexi_id'])
         return created
+
+    def update_record(self, evidence: str, record_id: str | int, fields: dict) -> None:
+        """Úprava existujícího řádku. Nemění primární účet ani nezakládá nový doklad."""
+        evidence_name = (evidence or '').strip('/')
+        url = self._url(self._company_path(f'{evidence_name}.json'))
+        body = {'winstrom': {evidence_name: {'id': str(record_id), **fields}}}
+        try:
+            resp = self.session.put(url, json=body, timeout=60)
+        except requests.RequestException as exc:
+            raise FlexiError(f'Flexi úprava selhala: {exc}') from exc
+        try:
+            data = resp.json()
+        except ValueError as exc:
+            raise FlexiError(
+                f'Flexi úprava HTTP {resp.status_code}: {resp.text[:400]}',
+                status_code=resp.status_code,
+            ) from exc
+        winstrom = data.get('winstrom') or {}
+        success = str(winstrom.get('success', '')).lower() == 'true'
+        if resp.status_code not in (200, 201) or not success:
+            message = winstrom.get('message') or resp.text[:400]
+            raise FlexiError(
+                f'Flexi úprava HTTP {resp.status_code}: {message}',
+                status_code=resp.status_code,
+            )
 
     def _faktura_kod(self, faktura_id: str) -> str:
         url = self._url(self._company_path(f'faktura-prijata/{faktura_id}.json'))

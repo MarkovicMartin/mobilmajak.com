@@ -37,6 +37,10 @@ _DATUM_VYSTAVENI_RE = re.compile(
     r'Datum\s+vystaven[ií]\s*[:.]?\s*(?P<d>\d{1,2})\.(?P<m>\d{1,2})\.(?P<y>\d{4})',
     re.I,
 )
+_DATUM_SPLATNOSTI_RE = re.compile(
+    r'Datum\s+splatnosti\s*[:.]?\s*(?P<d>\d{1,2})\.(?P<m>\d{1,2})\.(?P<y>\d{4})',
+    re.I,
+)
 _DIC_RE = re.compile(
     r'\bDI[ČC]\b[^\n]{0,48}?(?P<dic>CZ\d{8,12})\b',
     re.I,
@@ -70,6 +74,7 @@ class FakturaExtracted:
     cislo_faktury: str = ''
     vs: str = ''
     datum_vystaveni: str = ''
+    datum_splatnosti: str = ''
     castka_bez_dph: str | None = None
     dph_castka: str | None = None
     dph_sazba: int | None = None
@@ -355,7 +360,7 @@ def _merge_extracted(primary: FakturaExtracted, secondary: FakturaExtracted) -> 
     out = FakturaExtracted()
     for field_name in (
         'dodavatel_nazev', 'dodavatel_ico', 'dodavatel_dic',
-        'cislo_faktury', 'vs', 'datum_vystaveni',
+        'cislo_faktury', 'vs', 'datum_vystaveni', 'datum_splatnosti',
     ):
         setattr(out, field_name, getattr(primary, field_name) or getattr(secondary, field_name) or '')
     for field_name in ('castka_bez_dph', 'dph_castka', 'castka_celkem', 'dph_sazba'):
@@ -445,6 +450,11 @@ def _parse_text_fields(text: str) -> FakturaExtracted:
     if datum:
         result.datum_vystaveni = (
             f"{int(datum.group('y')):04d}-{int(datum.group('m')):02d}-{int(datum.group('d')):02d}"
+        )
+    splatnost = _DATUM_SPLATNOSTI_RE.search(text)
+    if splatnost:
+        result.datum_splatnosti = (
+            f"{int(splatnost.group('y')):04d}-{int(splatnost.group('m')):02d}-{int(splatnost.group('d')):02d}"
         )
 
     result.cislo_faktury = _find_cislo_faktury(text)

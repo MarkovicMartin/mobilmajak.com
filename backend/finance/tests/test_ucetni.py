@@ -79,10 +79,158 @@ class PravidlaTests(TestCase):
         self.assertEqual(navrh['typ'], 'ceske_zbozi')
         self.assertEqual(navrh['ucet_md'], '504001')
         self.assertEqual(navrh['clen_dph'], '40-41')
-        self.assertEqual(navrh['clen_kon_vyk'], 'B.2-3. AUTO')
+        self.assertEqual(navrh['clen_kon_vyk'], 'B.2-3.AUTO')
         self.assertTrue(navrh['lze_zapsat'])
         self.assertEqual(navrh['flexi_fields']['protiUcet'], 'code:504001')
+        self.assertEqual(navrh['flexi_fields']['typUcOp'], 'code:504001 TUZ ZBOŽÍ')
+        self.assertEqual(navrh['flexi_fields']['dphZaklUcet'], 'code:343121')
+        self.assertEqual(navrh['flexi_fields']['dphSnizUcet'], 'code:343115')
+        self.assertEqual(navrh['flexi_fields']['dphSniz2Ucet'], 'code:343110')
         self.assertEqual(navrh['flexi_fields']['datVyst'], '2026-10-01')
+
+    def test_poznamka_rozdeli_zbozi_a_spotrebu(self):
+        dily = klasifikuj_prijatou(
+            dodavatel='RTEmultimedia s.r.o.',
+            ico='12345678',
+            popis='díly 26403402',
+            cislo='26403402',
+            datum='2026-11-01',
+            castka_bez_dph='100',
+            dph_castka='21',
+            castka_celkem='121',
+            znamy=True,
+            firma_kod='RTE',
+        )
+        servis = klasifikuj_prijatou(
+            dodavatel='Servisní díly s.r.o.',
+            ico='12345678',
+            popis='servis 2126037380',
+            cislo='2126037380',
+            datum='2026-11-01',
+            castka_bez_dph='100',
+            dph_castka='21',
+            castka_celkem='121',
+            znamy=True,
+            firma_kod='SERVISNI',
+        )
+        self.assertEqual(dily['ucet_md'], '504001')
+        self.assertEqual(dily['flexi_fields']['typUcOp'], 'code:504001 TUZ ZBOŽÍ')
+        self.assertEqual(servis['flexi_fields']['typUcOp'], 'code:504001 TUZ ZBOŽÍ')
+        self.assertEqual(servis['clen_dph'], '40-41')
+
+        ceka = klasifikuj_prijatou(
+            dodavatel='Tesco Stores ČR a.s.',
+            ico='12345678',
+            popis='spotřeba',
+            cislo='3',
+            datum='2026-11-01',
+            castka_bez_dph='100',
+            dph_castka='21',
+            castka_celkem='121',
+            znamy=True,
+            firma_kod='TESCO',
+        )
+        self.assertEqual(ceka['typ'], 'spotreba_ceka')
+        self.assertFalse(ceka['lze_zapsat'])
+        self.assertIn('spotreba_druh', ceka['doplnit'])
+
+        kancel = klasifikuj_prijatou(
+            dodavatel='INKY papírnictví s.r.o.',
+            ico='12345678',
+            popis='spotřeba kancelářské potřeby',
+            spotreba_druh='kancel',
+            spotreba_potvrzena=True,
+            cislo='1',
+            datum='2026-11-01',
+            castka_bez_dph='100',
+            dph_castka='21',
+            castka_celkem='121',
+            znamy=True,
+            firma_kod='INKY',
+        )
+        hygien = klasifikuj_prijatou(
+            dodavatel='dm drogerie',
+            ico='12345678',
+            popis='spotřeba hygienické potřeby',
+            spotreba_druh='hygien',
+            spotreba_potvrzena=True,
+            cislo='2',
+            datum='2026-11-01',
+            castka_bez_dph='100',
+            dph_castka='21',
+            castka_celkem='121',
+            znamy=True,
+            firma_kod='DM',
+        )
+        ostatni = klasifikuj_prijatou(
+            dodavatel='Tesco Stores ČR a.s.',
+            ico='12345678',
+            popis='spotřeba',
+            spotreba_druh='ostatni',
+            spotreba_potvrzena=True,
+            cislo='3',
+            datum='2026-11-01',
+            castka_bez_dph='100',
+            dph_castka='21',
+            castka_celkem='121',
+            znamy=True,
+            firma_kod='TESCO',
+        )
+        self.assertEqual(kancel['ucet_md'], '501600')
+        self.assertEqual(kancel['flexi_fields']['typUcOp'], 'code:501600 KANCEL')
+        self.assertEqual(kancel['flexi_fields']['dphZaklUcet'], 'code:343121')
+        self.assertEqual(kancel['flexi_fields']['dphSnizUcet'], 'code:343115')
+        self.assertEqual(kancel['flexi_fields']['dphSniz2Ucet'], 'code:343110')
+        self.assertEqual(hygien['ucet_md'], '501610')
+        self.assertEqual(hygien['flexi_fields']['typUcOp'], 'code:501610 ČISTICÍ')
+        self.assertEqual(hygien['flexi_fields']['dphZaklUcet'], 'code:343121')
+        self.assertEqual(hygien['flexi_fields']['dphSnizUcet'], 'code:343115')
+        self.assertEqual(hygien['flexi_fields']['dphSniz2Ucet'], 'code:343110')
+        self.assertEqual(ostatni['ucet_md'], '501400')
+        self.assertEqual(ostatni['flexi_fields']['typUcOp'], 'code:501400 REŽIE')
+        self.assertEqual(ostatni['flexi_fields']['dphSnizUcet'], 'code:343115')
+        self.assertEqual(ostatni['clen_kon_vyk'], 'B.2-3.AUTO')
+
+        partner = klasifikuj_prijatou(
+            dodavatel='PARTNER TELE.COM',
+            dic='PL6792675514',
+            popis='zboží 2516/11/26/DWV',
+            cislo='2516/11/26/DWV',
+            datum='2026-11-01',
+            castka_bez_dph='100',
+            dph_castka='21',
+            castka_celkem='121',
+            znamy=True,
+            firma_kod='PARTNER-PL',
+        )
+        self.assertEqual(partner['ucet_md'], '504001')
+        self.assertEqual(partner['clen_dph'], '03-04, 43-44')
+        self.assertEqual(partner['clen_kon_vyk'], 'A.2.')
+        self.assertEqual(partner['flexi_fields']['typUcOp'], 'code:504001 EU ZBOŽÍ')
+        self.assertEqual(partner['flexi_fields']['dphZaklUcet'], 'code:343999')
+        self.assertEqual(partner['flexi_fields']['dphSnizUcet'], 'code:343115')
+        self.assertEqual(partner['flexi_fields']['dphSniz2Ucet'], 'code:343110')
+
+        repre = klasifikuj_prijatou(
+            dodavatel='Kavárna Maják',
+            ico='12345678',
+            popis='Repre',
+            cislo='4',
+            datum='2026-11-01',
+            castka_bez_dph='28.10',
+            dph_castka='5.90',
+            castka_celkem='34.00',
+            znamy=True,
+            firma_kod='SENIMO',
+        )
+        self.assertEqual(repre['ucet_md'], '513099')
+        self.assertEqual(repre['clen_dph'], '000P')
+        self.assertEqual(repre['clen_kon_vyk'], '0.0.')
+        self.assertEqual(repre['flexi_fields']['typUcOp'], 'code:513099 REPRE')
+        self.assertEqual(repre['flexi_fields']['sumZklZakl'], '0.00')
+        self.assertEqual(repre['flexi_fields']['sumDphZakl'], '0.00')
+        self.assertEqual(repre['flexi_fields']['sumOsv'], '34.00')
+        self.assertNotIn('dphZaklUcet', repre['flexi_fields'])
 
     def test_neznamy_dodavatel_se_nezapisuje(self):
         navrh = klasifikuj_prijatou(
@@ -112,7 +260,11 @@ class PravidlaTests(TestCase):
             znamy=True,
             firma_kod='PARTNER',
         )
-        self.assertEqual(foreign['clen_dph'], '05-06, 43-44')
+        self.assertEqual(foreign['clen_dph'], '03-04, 43-44')
+        self.assertEqual(foreign['flexi_fields']['typUcOp'], 'code:504001 EU ZBOŽÍ')
+        self.assertEqual(foreign['flexi_fields']['dphZaklUcet'], 'code:343999')
+        self.assertEqual(foreign['flexi_fields']['dphSnizUcet'], 'code:343115')
+        self.assertEqual(foreign['flexi_fields']['dphSniz2Ucet'], 'code:343110')
         self.assertEqual(foreign['clen_kon_vyk'], 'A.2.')
         self.assertTrue(foreign['lze_zapsat'])
         prenesena = klasifikuj_prijatou(
@@ -289,8 +441,9 @@ class ZalozitFlexiTests(TestCase):
         force_authenticate(request, user=self.admin)
         return views.doklad_zalozit_flexi(request, doklad_id=doklad.id)
 
+    @patch('finance.prijata_navrh.is_flexi_sync_enabled', return_value=False)
     @patch('finance.prijata_navrh.get_ucetni_config', return_value=_NASTAVENI)
-    def test_neznamy_zustane_ve_fronte(self, _cfg):
+    def test_neznamy_zustane_ve_fronte(self, _cfg, _flexi):
         doklad = self._doklad(dodavatel_nazev='Nova', dodavatel_ico='87654321')
         response = self._post(doklad, {'firma_kod': 'NOVA'})
         self.assertEqual(response.status_code, 400)
@@ -306,6 +459,8 @@ class ZalozitFlexiTests(TestCase):
         client = MagicMock()
         client.create_faktura_prijata.return_value = {'flexi_id': '77', 'flexi_kod': 'PF1'}
         client.upload_priloha.return_value = {'priloha_id': '9'}
+        client.find_faktura_prijata.return_value = []
+        client.find_adresar_by_ico.return_value = []
         client_cls.return_value = client
         doklad = self._doklad()
         response = self._post(doklad)
@@ -313,11 +468,64 @@ class ZalozitFlexiTests(TestCase):
         fields = client.create_faktura_prijata.call_args.args[0]
         self.assertEqual(fields['firma'], 'code:ZNAMA')
         self.assertEqual(fields['clenDph'], 'code:40-41')
-        self.assertEqual(fields['clenKonVykDph'], 'code:B.2-3. AUTO')
+        self.assertEqual(fields['clenKonVykDph'], 'code:B.2-3.AUTO')
         doklad.refresh_from_db()
         self.assertEqual(doklad.flexi_id, '77')
         self.assertEqual(doklad.stav, FinanceDoklad.STAV_ODESLANO_FLEXI)
         self.assertEqual(doklad.match_detail['ucetni_zapis']['firma_kod'], 'ZNAMA')
+
+    @patch('finance.flexi_sync.sync_doklad_to_flexi')
+    @patch('finance.prijata_navrh.is_flexi_sync_enabled', return_value=True)
+    def test_pokladna_nezaklada_novou_fa(self, _enabled, sync):
+        sync.return_value = {
+            'ok': True,
+            'flexi_id': '337602',
+            'flexi_kod': 'G2-000936/26',
+            'matched_by': {'evidence': 'pokladni-pohyb'},
+        }
+        polozka = NakladPolozka.objects.create(
+            datum=date(2026, 10, 22),
+            rok=2026,
+            mesic=10,
+            castka=Decimal('-4245.00'),
+            typ_platby=NakladPolozka.TYP_PLATBY_ODCHOZI,
+            dph_stav=NakladPolozka.DPH_STAV_CEKA,
+            zdroj=NakladPolozka.ZDROJ_SYMPLIO_POKLADNA,
+            popis='Manuální výdej Jablečné díly',
+            fio_id='symplio:test:pokladna-flexi',
+        )
+        doklad = self._doklad(naklad_polozka=polozka)
+        response = self._post(doklad)
+        self.assertEqual(response.status_code, 200, response.data)
+        sync.assert_called_once()
+        doklad.refresh_from_db()
+        self.assertEqual(doklad.flexi_id, '337602')
+        self.assertEqual(doklad.stav, FinanceDoklad.STAV_ODESLANO_FLEXI)
+
+    @patch('finance.prijata_navrh.get_ucetni_config', return_value={
+        **_NASTAVENI, 'znami_dodavatele': [],
+    })
+    def test_adresar_z_flexi_staci(self, _cfg):
+        from finance.prijata_navrh import sestav_navrh
+        doklad = self._doklad(
+            dodavatel_nazev='Jablečné díly s.r.o.',
+            dodavatel_ico='06888844',
+            match_detail={'flexi_adresar': {'ico': '06888844', 'kod': 'JABLECNE'}},
+        )
+        navrh = sestav_navrh(doklad)
+        self.assertTrue(navrh['lze_zapsat'])
+        self.assertEqual(navrh['firma_kod'], 'JABLECNE')
+        self.assertEqual(navrh['flexi_fields']['firma'], 'code:JABLECNE')
+
+    def test_vyber_firmy_podle_drivejsich_faktur(self):
+        from finance.prijata_navrh import _vyber_firmu
+        rows = [
+            {'kod': 'DOD:JABLECNE-DILY', 'nazev': 'Jablečné díly s.r.o.'},
+            {'kod': 'JABLEČNÉ', 'nazev': 'Jablečné díly s.r.o.'},
+        ]
+        vybrana = _vyber_firmu(rows, {'DOD:JABLECNE-DILY': 0, 'JABLEČNÉ': 10})
+        self.assertEqual(vybrana['kod'], 'JABLEČNÉ')
+        self.assertIsNone(_vyber_firmu(rows, {'DOD:JABLECNE-DILY': 2, 'JABLEČNÉ': 10}))
 
     @patch('finance.prijata_navrh.get_ucetni_config', return_value=_NASTAVENI)
     def test_upominka_pro_bajtka(self, _cfg):

@@ -231,3 +231,62 @@ class FlexiSyncTests(TestCase):
         self.assertEqual(result['flexi_id'], '338687')
         self.assertEqual(result['matched_by']['evidence'], 'pokladni-pohyb')
         self.assertEqual(client.upload_priloha.call_args.kwargs['evidence'], 'pokladni-pohyb')
+
+    @patch('finance.flexi_sync.is_flexi_sync_enabled', return_value=True)
+    @patch('finance.flexi_sync.get_flexi_config')
+    @patch('finance.flexi_sync.FlexiClient')
+    def test_sync_pokladna_doplni_dph_na_stejny_radek(self, client_cls, get_cfg, _enabled):
+        get_cfg.return_value = {
+            'base_url': 'https://example.flexibee.eu:5434',
+            'company': 'test',
+            'username': 'u',
+            'password': 'p',
+            'mode': 'priloha',
+            'typ_dokl': '',
+        }
+        self.sym_doklad.vs = '2026019344'
+        self.sym_doklad.cislo_faktury = '2026019344'
+        self.sym_doklad.dodavatel_ico = '06888844'
+        self.sym_doklad.dodavatel_nazev = 'Jablečné díly s.r.o.'
+        self.sym_doklad.datum_vystaveni = date(2026, 10, 22)
+        self.sym_doklad.castka_bez_dph = Decimal('3508.24')
+        self.sym_doklad.dph_castka = Decimal('736.74')
+        self.sym_doklad.castka_celkem = Decimal('4244.98')
+        self.sym_doklad.match_detail = {'flexi_adresar': {'ico': '06888844', 'kod': 'JABLEČNÉ'}}
+        self.sym_polozka.popis = 'Manuální výdej Jablečné díly s.r.o. zboží servis 2026019344'
+        self.sym_doklad.save()
+        self.sym_polozka.save(update_fields=['popis'])
+        client = MagicMock()
+        client_cls.return_value = client
+
+        def find(*, field, value, op='eq', limit=5, firma_code=None, evidence='faktura-prijata'):
+            if evidence == 'pokladni-pohyb' and field == 'popis' and op == 'like_words':
+                return [{
+                    'id': '337602',
+                    'kod': 'G2-000936/26',
+                    'popis': 'Manuální výdej: Jablečné díly s.r.o. zboží servis 2026019344',
+                    'sumCelkem': '4245.0',
+                }]
+            return []
+
+        client.find_faktura_prijata.side_effect = find
+        client.upload_priloha.return_value = {'priloha_id': '9', 'status_code': 201}
+
+        result = sync_doklad_to_flexi(self.sym_doklad)
+        self.assertTrue(result['ok'], result)
+        evidence, record_id, fields = client.update_record.call_args.args
+        self.assertEqual(evidence, 'pokladni-pohyb')
+        self.assertEqual(record_id, '337602')
+        self.assertEqual(fields['sumZklZakl'], '3508.24')
+        self.assertEqual(fields['sumDphZakl'], '736.74')
+        self.assertEqual(fields['sumCelkem'], '4245.00')
+        self.assertEqual(fields['sumOsv'], '0.02')
+        self.assertEqual(fields['clenDph'], 'code:40-41')
+        self.assertEqual(fields['clenKonVykDph'], 'code:B.2-3.AUTO')
+        self.assertEqual(fields['protiUcet'], 'code:504001')
+        self.assertEqual(fields['typUcOp'], 'code:504001 TUZ ZBOŽÍ')
+        self.assertEqual(fields['dphZaklUcet'], 'code:343121')
+        self.assertEqual(fields['dphSnizUcet'], 'code:343115')
+        self.assertEqual(fields['dphSniz2Ucet'], 'code:343110')
+        self.assertNotIn('primUcet', fields)
+        self.assertEqual(client.upload_priloha.call_args.kwargs['evidence'], 'pokladni-pohyb')

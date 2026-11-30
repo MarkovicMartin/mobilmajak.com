@@ -95,10 +95,9 @@
     margin-bottom: 0.85rem;
 }
 
-.naklady-balance__group th {
-    padding-top: 0.85rem;
+.naklady-balance__summary td {
+    font-weight: 700;
     color: #111827;
-    font-size: 0.9rem;
 }
 
 .naklady-balance td:not(:first-child),
@@ -122,6 +121,7 @@
 
 .naklady-balance__total td {
     font-weight: 700;
+    border-top: 1px solid #d1d5db;
     border-bottom: none;
 }
 

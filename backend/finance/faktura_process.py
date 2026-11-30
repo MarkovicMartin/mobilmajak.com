@@ -19,7 +19,13 @@ def _media_path(rel: str) -> Path:
     return Path(settings.MEDIA_ROOT) / rel
 
 
-def _apply_extracted(doklad: FinanceDoklad, extracted, *, overwrite_empty: bool = True) -> list[str]:
+def _apply_extracted(
+    doklad: FinanceDoklad,
+    extracted,
+    *,
+    overwrite_empty: bool = True,
+    refresh_amounts: bool = False,
+) -> list[str]:
     """Aplikuje vyčtená pole; vrátí seznam změněných polí."""
     changed = []
     mapping = {
@@ -41,7 +47,9 @@ def _apply_extracted(doklad: FinanceDoklad, extracted, *, overwrite_empty: bool 
 
     for field in ('castka_bez_dph', 'dph_castka', 'castka_celkem'):
         raw = getattr(extracted, field, None)
-        if not raw or getattr(doklad, field) is not None:
+        if not raw:
+            continue
+        if getattr(doklad, field) is not None and not refresh_amounts:
             continue
         try:
             setattr(doklad, field, Decimal(str(raw)))
@@ -49,23 +57,36 @@ def _apply_extracted(doklad: FinanceDoklad, extracted, *, overwrite_empty: bool 
         except (InvalidOperation, ValueError):
             pass
 
-    if extracted.dph_sazba and doklad.dph_sazba is None:
+    if extracted.dph_sazba and (doklad.dph_sazba is None or refresh_amounts):
         doklad.dph_sazba = extracted.dph_sazba
         changed.append('dph_sazba')
 
-    if extracted.datum_vystaveni and not doklad.datum_vystaveni:
-        from datetime import datetime
+    from datetime import datetime
+
+    def _set_date(field: str, raw: str) -> None:
+        if not raw:
+            return
+        if getattr(doklad, field) and not refresh_amounts:
+            return
         for fmt in ('%Y-%m-%d', '%d.%m.%Y', '%d. %m. %Y'):
             try:
-                doklad.datum_vystaveni = datetime.strptime(extracted.datum_vystaveni[:10], fmt).date()
-                changed.append('datum_vystaveni')
-                break
+                setattr(doklad, field, datetime.strptime(raw[:10], fmt).date())
+                changed.append(field)
+                return
             except ValueError:
                 continue
+
+    _set_date('datum_vystaveni', extracted.datum_vystaveni)
+    _set_date('datum_splatnosti', getattr(extracted, 'datum_splatnosti', '') or '')
     return changed
 
 
-def process_doklad_ocr(doklad_id: int, *, overwrite_empty: bool = True) -> FinanceDoklad:
+def process_doklad_ocr(
+    doklad_id: int,
+    *,
+    overwrite_empty: bool = True,
+    refresh_amounts: bool = False,
+) -> FinanceDoklad:
     doklad = FinanceDoklad.objects.select_related('naklad_polozka').get(pk=doklad_id)
     if not doklad.soubor:
         doklad.stav = FinanceDoklad.STAV_KE_KONTROLE
@@ -86,12 +107,19 @@ def process_doklad_ocr(doklad_id: int, *, overwrite_empty: bool = True) -> Finan
         'extracted': extracted.to_dict(),
         'raw_text_preview': raw_text[:2000] if raw_text else '',
     }
-    _apply_extracted(doklad, extracted, overwrite_empty=overwrite_empty)
+    _apply_extracted(
+        doklad, extracted,
+        overwrite_empty=overwrite_empty,
+        refresh_amounts=refresh_amounts,
+    )
 
     polozka = doklad.naklad_polozka
     match = match_doklad_to_polozka(doklad, polozka)
+    predchozi_spotreba = (doklad.match_detail or {}).get('spotreba')
     doklad.match_stav = match['stav']
     doklad.match_detail = match
+    if isinstance(predchozi_spotreba, dict):
+        doklad.match_detail['spotreba'] = predchozi_spotreba
     from .prijata_navrh import dopln_ucetni_navrh
     dopln_ucetni_navrh(doklad)
     doklad.ocr_raw = ocr_payload
@@ -99,7 +127,8 @@ def process_doklad_ocr(doklad_id: int, *, overwrite_empty: bool = True) -> Finan
     doklad.upraveno = timezone.now()
 
     update_fields = [
-        'dodavatel_nazev', 'dodavatel_ico', 'cislo_faktury', 'vs', 'datum_vystaveni',
+        'dodavatel_nazev', 'dodavatel_ico', 'cislo_faktury', 'vs',
+        'datum_vystaveni', 'datum_splatnosti',
         'castka_bez_dph', 'dph_castka', 'castka_celkem', 'dph_sazba',
         'match_stav', 'match_detail', 'ocr_raw', 'stav', 'upraveno',
     ]
@@ -137,6 +166,11 @@ def _pokladna_shoda_ke_schvaleni(doklad: FinanceDoklad) -> bool:
     if not polozka or is_bank_zdroj(polozka.zdroj):
         return False
     if polozka.zdroj != NakladPolozka.ZDROJ_SYMPLIO_POKLADNA:
+        return False
+    from .ucetni_pravidla import bez_diakritiky, je_spotreba_poznamka
+    text = bez_diakritiky(f'{polozka.popis} {doklad.dodavatel_nazev}')
+    spotreba = (doklad.match_detail or {}).get('spotreba')
+    if je_spotreba_poznamka(text) and not (isinstance(spotreba, dict) and spotreba.get('potvrzeno')):
         return False
     detail = doklad.match_detail or {}
     if (detail.get('stav') or doklad.match_stav) != FinanceDoklad.MATCH_OK:
@@ -196,7 +230,13 @@ def schvalit_doklad(doklad: FinanceDoklad, user_id: int | None) -> FinanceDoklad
     doklad.match_detail = detail
     update_fields = ['match_detail', 'upraveno']
     doklad.upraveno = timezone.now()
-    if flexi_result.get('ok') and flexi_result.get('flexi_id') and not flexi_result.get('skipped'):
+    evidence = ((flexi_result.get('matched_by') or {}).get('evidence') or 'faktura-prijata')
+    if (
+        flexi_result.get('ok')
+        and flexi_result.get('flexi_id')
+        and not flexi_result.get('skipped')
+        and evidence in ('faktura-prijata', 'pokladni-pohyb')
+    ):
         doklad.flexi_id = str(flexi_result['flexi_id'])[:32]
         doklad.stav = FinanceDoklad.STAV_ODESLANO_FLEXI
         update_fields.extend(['flexi_id', 'stav'])
@@ -219,7 +259,12 @@ def odeslat_doklad_do_flexi(doklad: FinanceDoklad) -> FinanceDoklad:
     doklad.match_detail = detail
     doklad.upraveno = timezone.now()
     update_fields = ['match_detail', 'upraveno']
-    if flexi_result.get('ok') and flexi_result.get('flexi_id'):
+    evidence = ((flexi_result.get('matched_by') or {}).get('evidence') or 'faktura-prijata')
+    if (
+        flexi_result.get('ok')
+        and flexi_result.get('flexi_id')
+        and evidence in ('faktura-prijata', 'pokladni-pohyb')
+    ):
         doklad.flexi_id = str(flexi_result['flexi_id'])[:32]
         doklad.stav = FinanceDoklad.STAV_ODESLANO_FLEXI
         update_fields.extend(['flexi_id', 'stav'])

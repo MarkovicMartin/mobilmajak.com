@@ -63,6 +63,69 @@ def _firma_z_historie(historie: FinanceDoklad | None) -> str:
     return ''
 
 
+def _adresar_z_detailu(doklad: FinanceDoklad, ico: str) -> dict | None:
+    detail = doklad.match_detail or {}
+    cached = detail.get('flexi_adresar')
+    if not isinstance(cached, dict):
+        return None
+    if re_ico(cached.get('ico')) != ico:
+        return None
+    return cached
+
+
+def _vyber_firmu(rows: list, pocty_faktur: dict[str, int]) -> dict | None:
+    """Jedna shoda, nebo z více ta, na kterou už jdou přijaté faktury."""
+    platne = [row for row in rows if str(row.get('kod') or '').strip()]
+    if len(platne) == 1:
+        return platne[0]
+    pouzite = [
+        row for row in platne
+        if pocty_faktur.get(str(row.get('kod') or '').strip(), 0) > 0
+    ]
+    if len(pouzite) == 1:
+        return pouzite[0]
+    return None
+
+
+def najdi_firmu_ve_flexi(doklad: FinanceDoklad) -> dict | None:
+    """Firma v adresáři Flexi se stejným IČ. Výsledek se uloží na doklad."""
+    ico = re_ico(doklad.dodavatel_ico)
+    if len(ico) != 8 or not is_flexi_sync_enabled():
+        return None
+    cached = _adresar_z_detailu(doklad, ico)
+    if cached is not None and str(cached.get('kod') or '').strip():
+        return cached
+    if cached is not None and cached.get('pocet') == 0:
+        return None
+    try:
+        client = FlexiClient(get_flexi_config())
+        rows = client.find_adresar_by_ico(ico)
+    except FlexiError:
+        logger.warning('Flexi adresář IČ %s se nepodařilo načíst', ico)
+        return None
+    if not isinstance(rows, list):
+        return None
+    pocty: dict[str, int] = {}
+    if len(rows) > 1:
+        for row in rows:
+            kod_radku = str(row.get('kod') or '').strip()
+            if not kod_radku:
+                continue
+            safe = kod_radku.replace("'", "''")
+            try:
+                pocet = client.count_evidence('faktura-prijata', f"firma='code:{safe}'")
+            except FlexiError:
+                pocet = None
+            pocty[kod_radku] = pocet or 0
+    vybrana = _vyber_firmu(rows, pocty)
+    kod = str((vybrana or {}).get('kod') or '').strip()
+    nazev = str((vybrana or {}).get('nazev') or '').strip()
+    detail = dict(doklad.match_detail or {})
+    detail['flexi_adresar'] = {'ico': ico, 'kod': kod, 'nazev': nazev, 'pocet': len(rows)}
+    doklad.match_detail = detail
+    return detail['flexi_adresar'] if kod else None
+
+
 def sestav_navrh(doklad: FinanceDoklad, *, firma_kod: str = '', popis: str = '') -> dict:
     nastaveni = get_ucetni_config()
     nalezeny = _firma_z_nastaveni(doklad, nastaveni)
@@ -73,11 +136,19 @@ def sestav_navrh(doklad: FinanceDoklad, *, firma_kod: str = '', popis: str = '')
         kod = str(nalezeny.get('firma_kod') or '').strip()
     if not kod:
         kod = _firma_z_historie(historie)
+    adresar = _adresar_z_detailu(doklad, re_ico(doklad.dodavatel_ico))
+    if adresar and str(adresar.get('kod') or '').strip():
+        znamy = True
+        if not kod:
+            kod = str(adresar['kod']).strip()
     if (firma_kod or '').strip() and znamy:
         kod = firma_kod.strip()
     ocr = ((doklad.ocr_raw or {}).get('extracted') or {}) if doklad.ocr_raw else {}
     dic = str(ocr.get('dic') or ocr.get('dodavatel_dic') or '')
-    text_popisu = str(ocr.get('popis') or '')
+    poznamka = doklad.naklad_polozka.popis if doklad.naklad_polozka_id else ''
+    text_popisu = ' '.join(
+        part for part in (poznamka, str(ocr.get('popis') or '')) if part
+    )
     return klasifikuj_prijatou(
         dodavatel=doklad.dodavatel_nazev,
         ico=doklad.dodavatel_ico,
@@ -95,10 +166,17 @@ def sestav_navrh(doklad: FinanceDoklad, *, firma_kod: str = '', popis: str = '')
         typ_dokl=nastaveni.get('typ_dokl') or 'FAKTURA',
         prim_ucet=nastaveni.get('prim_ucet') or '321001',
         popis_override=popis,
+        spotreba_druh=str((doklad.match_detail or {}).get('spotreba', {}).get('druh') or '')
+        if isinstance((doklad.match_detail or {}).get('spotreba'), dict) else '',
+        spotreba_potvrzena=bool(
+            isinstance((doklad.match_detail or {}).get('spotreba'), dict)
+            and (doklad.match_detail or {}).get('spotreba', {}).get('potvrzeno')
+        ),
     )
 
 
 def dopln_ucetni_navrh(doklad: FinanceDoklad) -> dict:
+    najdi_firmu_ve_flexi(doklad)
     navrh = sestav_navrh(doklad)
     detail = dict(doklad.match_detail or {})
     detail['ucetni_navrh'] = navrh
@@ -177,6 +255,54 @@ def _priloha(client: FlexiClient, doklad: FinanceDoklad, flexi_id: str) -> dict:
     }
 
 
+def _existujici_prijata(client: FlexiClient, doklad: FinanceDoklad) -> dict | None:
+    """Stejné číslo došlé, nebo stejný VS bez jiného čísla. Jinak nic."""
+    cislo = (doklad.cislo_faktury or '').strip()
+    vs = (doklad.vs or '').strip()
+    if cislo:
+        rows = client.find_faktura_prijata(field='cisDosle', value=cislo, limit=5)
+        if isinstance(rows, list) and len(rows) == 1 and rows[0].get('id'):
+            return rows[0]
+        if isinstance(rows, list) and len(rows) > 1:
+            return None
+    if not vs:
+        return None
+    rows = client.find_faktura_prijata(field='varSym', value=vs, limit=5)
+    if not isinstance(rows, list) or len(rows) != 1 or not rows[0].get('id'):
+        return None
+    dosle = str(rows[0].get('cisDosle') or '').strip()
+    if cislo and dosle and dosle != cislo:
+        return None
+    return rows[0]
+
+
+def _pripoj_k_pokladne(doklad: FinanceDoklad, *, user_id: int | None) -> dict:
+    """Příloha a DPH jdou na existující pokladní pohyb. Nová přijatá FA se nezakládá."""
+    from .flexi_sync import sync_doklad_to_flexi
+
+    if not is_flexi_sync_enabled():
+        return {
+            'ok': False,
+            'skipped': True,
+            'fronta': True,
+            'pokladna': True,
+            'reason': 'flexi_disabled',
+            'error': 'Flexi sync je vypnutý. Doklad zůstává ve frontě.',
+        }
+    try:
+        result = sync_doklad_to_flexi(doklad)
+    except Exception as exc:
+        logger.exception('Flexi pokladna doklad=%s', doklad.id)
+        result = {'ok': False, 'error': str(exc)[:500]}
+    result['pokladna'] = True
+    hotovo = bool(result.get('ok') and result.get('flexi_id'))
+    _uloz_vysledek(doklad, result, schvalit=hotovo, user_id=user_id)
+    if not hotovo:
+        result['fronta'] = True
+        result.setdefault('error', 'Ve Flexi není pokladní pohyb, kam fakturu přiložit.')
+    return result
+
+
 def zalozit_prijatou_ve_flexi(
     doklad: FinanceDoklad,
     *,
@@ -191,6 +317,24 @@ def zalozit_prijatou_ve_flexi(
     if doklad.druh == FinanceDoklad.DRUH_DOBROPIS:
         return {'ok': False, 'fronta': True, 'error': 'Dobropis se zakládá jinou cestou.'}
 
+    from .ucetni_pravidla import spotreba_ceka_potvrzeni
+    polozka_spotreby = doklad.naklad_polozka
+    if spotreba_ceka_potvrzeni(
+        polozka_spotreby.popis if polozka_spotreby else '',
+        doklad.dodavatel_nazev or '',
+        (doklad.match_detail or {}).get('spotreba'),
+    ):
+        return {
+            'ok': False,
+            'fronta': True,
+            'error': 'Nejdřív vyberte kategorii spotřeby.',
+        }
+
+    polozka = doklad.naklad_polozka
+    if polozka is not None and polozka.zdroj == NakladPolozka.ZDROJ_SYMPLIO_POKLADNA:
+        return _pripoj_k_pokladne(doklad, user_id=user_id)
+
+    najdi_firmu_ve_flexi(doklad)
     navrh = sestav_navrh(doklad, firma_kod=firma_kod, popis=popis)
     detail = dict(doklad.match_detail or {})
     detail['ucetni_navrh'] = navrh
@@ -237,6 +381,22 @@ def zalozit_prijatou_ve_flexi(
 
     try:
         client = FlexiClient(get_flexi_config())
+        existing = _existujici_prijata(client, doklad)
+        if existing:
+            flexi_id = str(existing.get('id') or '')
+            try:
+                uploaded = _priloha(client, doklad, flexi_id)
+            except FlexiError as exc:
+                uploaded = {'ok': False, 'error': exc.message, 'flexi_id': flexi_id}
+            uploaded.update({
+                'flexi_id': flexi_id,
+                'flexi_kod': existing.get('kod') or '',
+                'firma_kod': navrh.get('firma_kod') or '',
+                'uz_existovala': True,
+                'ucetni_navrh': navrh,
+            })
+            _uloz_vysledek(doklad, uploaded, schvalit=uploaded.get('ok'), user_id=user_id)
+            return uploaded
         created = client.create_faktura_prijata(fields)
     except FlexiError as exc:
         logger.warning('Flexi přijatá FA doklad=%s: %s', doklad.id, exc.message)

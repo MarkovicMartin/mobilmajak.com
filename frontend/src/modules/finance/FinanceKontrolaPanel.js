@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { financeAPI } from '../../services/api';
 import FinanceDropZone from './FinanceDropZone';
 import FinanceDokladEditForm from './FinanceDokladEditForm';
+import FinanceSpotrebaVolba from './FinanceSpotrebaVolba';
 import './FinanceKontrolaPanel.css';
 
 const formatCurrency = (value) => {
@@ -210,6 +211,18 @@ const FinanceKontrolaPanel = () => {
                                     </tbody>
                                 </table>
                             )}
+                            {d.ucetni_navrh?.spotreba && (
+                                <FinanceSpotrebaVolba
+                                    value={d.ucetni_navrh.spotreba.druh || d.ucetni_navrh.spotreba.navrh || ''}
+                                    navrh={d.ucetni_navrh.spotreba.navrh || ''}
+                                    potvrzeno={Boolean(d.ucetni_navrh.spotreba.potvrzeno)}
+                                    disabled={busyId === d.id}
+                                    onConfirm={(druh) => act(d.id, () => financeAPI.updateDoklad(d.id, {
+                                        spotreba_druh: druh,
+                                        spotreba_potvrdit: true,
+                                    }))}
+                                />
+                            )}
                             {d.ucetni_navrh && (
                                 <p className="finance-ucetni-navrh">
                                     <strong>{d.ucetni_navrh.duvod}</strong>
@@ -241,7 +254,7 @@ const FinanceKontrolaPanel = () => {
                                                 firma_kod: firmaKod[d.id] || '',
                                             }))}
                                         >
-                                            Založit ve Flexi
+                                            {p?.zdroj === 'symplio_pokladna' ? 'Přiložit k pokladně' : 'Založit ve Flexi'}
                                         </button>
                                     </>
                                 )}

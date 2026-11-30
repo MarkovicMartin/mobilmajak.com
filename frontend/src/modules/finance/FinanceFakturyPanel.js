@@ -5,6 +5,7 @@ import FinanceDropZone from './FinanceDropZone';
 import FinanceDokladSummary from './FinanceDokladSummary';
 import FinanceDokladEditForm from './FinanceDokladEditForm';
 import { movementLabel, zdrojMeta } from './financeUtils';
+import FinanceSpotrebaVolba, { jeSpotrebaText } from './FinanceSpotrebaVolba';
 import './FinanceFakturyPanel.css';
 
 const sameStore = (a, b) => a != null && b != null && String(a) === String(b);
@@ -129,6 +130,7 @@ const FinanceFakturyPanel = ({ intro }) => {
                 castka_bez_dph: form.castka_bez_dph || '',
                 dph_castka: form.dph_castka || '',
                 dph_sazba: form.dph_sazba || '',
+                spotreba_druh: form.spotreba_druh || '',
             });
             setMessage('Faktura uložena. Údaje můžete opravit, dokud ji neschválí admin.');
             setForms((prev) => {
@@ -223,6 +225,15 @@ const FinanceFakturyPanel = ({ intro }) => {
                     <p className="finance-faktury-card__parsed finance-faktury-card__parsed--warn">{duvod}</p>
                 )}
                 <FinanceDokladSummary doklad={d} />
+                {editable && jeSpotrebaText(`${p.popis || ''} ${d.dodavatel_nazev || ''}`) && (
+                    <FinanceSpotrebaVolba
+                        value={d.match_detail?.spotreba?.druh || d.match_detail?.spotreba?.navrh || ''}
+                        navrh={d.match_detail?.spotreba?.navrh || ''}
+                        potvrzeno={Boolean(d.match_detail?.spotreba?.potvrzeno)}
+                        disabled={savingId === d.id}
+                        onChange={(druh) => saveDoklad(d.id, { spotreba_druh: druh })}
+                    />
+                )}
                 {editable && (
                     <>
                         <FinanceDokladEditForm
@@ -287,6 +298,12 @@ const FinanceFakturyPanel = ({ intro }) => {
                         <p className="finance-faktury-file-name">
                             Vybráno: {form.file.name}
                         </p>
+                    )}
+                    {jeSpotrebaText(p.popis) && (
+                        <FinanceSpotrebaVolba
+                            value={form.spotreba_druh || ''}
+                            onChange={(druh) => setFormField(p.id, 'spotreba_druh', druh)}
+                        />
                     )}
                     <div className="finance-faktury-upload__optional">
                         <input

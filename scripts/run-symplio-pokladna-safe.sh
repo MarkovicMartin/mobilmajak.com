@@ -65,10 +65,10 @@ nice -n 10 timeout "${RUN_TIMEOUT}" bash -c "
   fi
   FETCH_CODE=\$?
   set -e
-  if compgen -G 'reports/inbox/*.xlsx' > /dev/null; then
+  if compgen -G 'reports/inbox/*.xlsx' > /dev/null || [[ -f reports/inbox/stav-pokladen.json ]]; then
     $IMPORT_CMD
   else
-    echo 'Žádné XLSX v reports/inbox – import přeskočen'
+    echo 'Žádné XLSX ani stav-pokladen.json v reports/inbox – import přeskočen'
   fi
   exit \$FETCH_CODE
 " >> "$LOG_FILE" 2>&1

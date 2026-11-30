@@ -92,11 +92,23 @@ def period_zustatky(start_date: date, end_date: date) -> dict:
 
     pokladny.sort(key=lambda row: (row['nazev'], row['prodejna_id'] or 0))
     ucty.sort(key=lambda row: (row['typ'], row['nazev']))
+    ucty_zacatek = _suma(ucty, 'zacatek')
+    ucty_konec = _suma(ucty, 'konec')
+    pokladny_zacatek = _suma(pokladny, 'zacatek')
+    pokladny_konec = _suma(pokladny, 'konec')
     return {
         'pokladny': pokladny,
         'ucty': ucty,
-        'pokladny_zacatek': _suma(pokladny, 'zacatek'),
-        'pokladny_konec': _suma(pokladny, 'konec'),
-        'ucty_zacatek': _suma(ucty, 'zacatek'),
-        'ucty_konec': _suma(ucty, 'konec'),
+        'pokladny_zacatek': pokladny_zacatek,
+        'pokladny_konec': pokladny_konec,
+        'ucty_zacatek': ucty_zacatek,
+        'ucty_konec': ucty_konec,
+        'celkem_zacatek': _soucet(ucty_zacatek, pokladny_zacatek),
+        'celkem_konec': _soucet(ucty_konec, pokladny_konec),
     }
+
+
+def _soucet(a: float | None, b: float | None) -> float | None:
+    if a is None and b is None:
+        return None
+    return float(Decimal(str(a or 0)) + Decimal(str(b or 0)))

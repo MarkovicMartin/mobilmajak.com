@@ -98,6 +98,7 @@ class FakturaExtractTests(TestCase):
         IČ (CIN): 06888844
         DIČ (VAT number): CZ06888844
         Datum vystavení: 22.10.2026 16:09:23
+        Datum splatnosti: 5.11.2026
         Variabilní symbol: 2026019344
         Faktura - Daňový doklad č. 2026019344
         Položky dodávky Množství Cena DPH % DPH Celková cena vč. DPH
@@ -117,6 +118,7 @@ class FakturaExtractTests(TestCase):
         self.assertEqual(r.dodavatel_ico, '06888844')
         self.assertEqual(r.dodavatel_dic, 'CZ06888844')
         self.assertEqual(r.datum_vystaveni, '2026-10-22')
+        self.assertEqual(r.datum_splatnosti, '2026-11-05')
         self.assertEqual(r.castka_bez_dph, '3508.24')
         self.assertEqual(r.dph_castka, '736.74')
         self.assertEqual(r.dph_sazba, 21)
