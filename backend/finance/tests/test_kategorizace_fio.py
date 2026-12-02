@@ -19,8 +19,9 @@ class FioKategorizaceTests(TestCase):
         for nazev, poradi in (
             ('Účetnictví a právní', 950),
             ('Účetnictví', 60),
-            ('Energie', 400),
+            ('Nájmy', 300),
             ('Reklama', 200),
+            ('Reklama – firma / online', 207),
             ('Vícenáklady', 906),
             ('Úvěry', 903),
             ('Storno objednávky', 980),
@@ -73,12 +74,17 @@ class FioKategorizaceTests(TestCase):
 
     def test_dph_a_energie_a_reklama(self):
         self.assertEqual(self._fio('dph zari').pravidlo, 'dph')
+        # Vratka DPH z pokladny nesmí spadnout do Účetnictví
+        self.assertIsNone(apply_builtin_rules(
+            {'popis': 'Manuální výdej Vratka DPH', 'zprava': 'Lukáš'},
+            zdroj=NakladPolozka.ZDROJ_SYMPLIO_POKLADNA,
+        ))
         r = apply_builtin_rules(
             {'popis': '', 'zprava': 'E.ON Energie, a.s. - elektrina rijen', 'protiucet': '10014-1703621'},
             zdroj=NakladPolozka.ZDROJ_FIO,
         )
         self.assertEqual(r.pravidlo, 'ucet:eon')
-        self.assertEqual(r.kategorie_id, NakladKategorie.objects.get(nazev='Energie').id)
+        self.assertEqual(r.kategorie_id, NakladKategorie.objects.get(nazev='Nájmy').id)
         self.assertEqual(self._fio('Algraf - reklamni agentura s.r.o.').pravidlo, 'reklama_agentura')
         self.assertEqual(self._fio('Spacek Michal - notar - notarska cinnost').pravidlo, 'notar')
 
@@ -88,3 +94,57 @@ class FioKategorizaceTests(TestCase):
             self._fio('Poplatek za právo k importu úhrad a stažení výpisů').pravidlo,
             'banka_poplatek',
         )
+
+    def test_najem_nebere_znacku_prodejny_v_popisu(self):
+        """sternberk/prerov v popisu ≠ nájem (Alza, Krytoland, úhrada FA)."""
+        NakladKategorie.objects.get_or_create(
+            nazev='Nájmy', defaults={'poradi': 300, 'typ_dph': 'z_faktury'},
+        )
+        zbozi = NakladKategorie.objects.get(nazev='Nákup zboží / výkup')
+        r = apply_builtin_rules(
+            {
+                'popis': 'sternberk objednavka krytoland',
+                'zprava': 'Krytoland.cz - platba za zbozi',
+            },
+            zdroj=NakladPolozka.ZDROJ_FIO,
+        )
+        self.assertEqual(r.pravidlo, 'nakup_zbozi')
+        self.assertEqual(r.kategorie_id, zbozi.id)
+
+        r = apply_builtin_rules(
+            {'popis': 'alza sternberk', 'zprava': 'OBJEDNAVKA 1069920688 NA ALZA.CZ'},
+            zdroj=NakladPolozka.ZDROJ_FIO,
+        )
+        self.assertEqual(r.pravidlo, 'nakup_zbozi')
+
+        r = apply_builtin_rules(
+            {'popis': 'sternberk objednavka', 'zprava': 'UHRADA FAKTURY'},
+            zdroj=NakladPolozka.ZDROJ_FIO,
+        )
+        self.assertIsNone(r)
+
+    def test_najem_skutecne_najemne(self):
+        NakladKategorie.objects.get_or_create(
+            nazev='Nájmy', defaults={'poradi': 300, 'typ_dph': 'z_faktury'},
+        )
+        r = self._fio('SENIMO a.s. - najemne 12/2026')
+        self.assertEqual(r.pravidlo, 'najem')
+        self.assertEqual(r.prodejna_id, 2)
+
+    def test_energie_od_pronajimatele_je_najem(self):
+        NakladKategorie.objects.get_or_create(
+            nazev='Nájmy', defaults={'poradi': 300, 'typ_dph': 'z_faktury'},
+        )
+        r = self._fio('Tesco Stores CR a.s. - energie, vod')
+        self.assertEqual(r.pravidlo, 'najem')
+        self.assertEqual(r.kategorie_id, NakladKategorie.objects.get(nazev='Nájmy').id)
+        self.assertEqual(r.prodejna_id, 3)
+
+    def test_dpd_a_megaknihy_jsou_nakup_zbozi(self):
+        zbozi = NakladKategorie.objects.get(nazev='Nákup zboží / výkup')
+        r = self._fio('Nákup: DPD preje pekny den, Ricany u Prah, CZ, dne 12.11.2026, částka 340.00 CZK')
+        self.assertEqual(r.pravidlo, 'nakup_zbozi')
+        self.assertEqual(r.kategorie_id, zbozi.id)
+        r = self._fio('Nákup: MEGAKNIHY.CZ, PRAHA 5, CZ, dne 25.11.2026, částka 266.00 CZK')
+        self.assertEqual(r.pravidlo, 'nakup_zbozi')
+        self.assertEqual(r.kategorie_id, zbozi.id)

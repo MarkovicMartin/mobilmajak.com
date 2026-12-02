@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from django.test import TestCase
 
-from finance.kategorie_slouceni import sloucit_kategorie
+from finance.kategorie_slouceni import sloucit_energie_a_zbozi_sklad, sloucit_kategorie
 from finance.kategorizace import apply_builtin_rules
 from finance.models import FioKategorizacniPravidlo, NakladKategorie, NakladPolozka
 
@@ -132,3 +132,35 @@ class KategorizaceSlouceneNazvyTests(TestCase):
     def test_hosting_do_it(self):
         r = apply_builtin_rules({'popis': '', 'zprava': 'Webglobe hosting'}, zdroj=NakladPolozka.ZDROJ_FIO)
         self.assertEqual(r.kategorie_id, NakladKategorie.objects.get(nazev='IT a e-shop').id)
+
+
+class EnergieZboziSkladSlouceniTests(TestCase):
+    def test_energie_do_najmu_a_zbozi_sklad_do_nakupu(self):
+        najmy = _kat('Nájmy', poradi=300, typ_dph='z_faktury')
+        energie = _kat('Energie', poradi=400, typ_dph='z_faktury')
+        parent = _kat('Zboží / sklad', poradi=900, typ_dph='z_faktury')
+        nakup = _kat('Nákup zboží / výkup', poradi=901, typ_dph='z_faktury', parent=parent)
+        NakladPolozka.objects.create(
+            datum=date(2026, 8, 1), rok=2026, mesic=8, castka=Decimal('-10'),
+            kategorie=energie, zdroj=NakladPolozka.ZDROJ_FIO, fio_id='fio:e-merge',
+        )
+        NakladPolozka.objects.create(
+            datum=date(2026, 8, 1), rok=2026, mesic=8, castka=Decimal('-20'),
+            kategorie=parent, zdroj=NakladPolozka.ZDROJ_FIO, fio_id='fio:zs-merge',
+        )
+        rule = FioKategorizacniPravidlo.objects.create(
+            protiucet='10014-1703621-test', kategorie=energie, aktivni=True,
+        )
+        sloucit_energie_a_zbozi_sklad(NakladKategorie, NakladPolozka, FioKategorizacniPravidlo)
+        self.assertFalse(NakladKategorie.objects.get(nazev='Energie').aktivni)
+        self.assertFalse(NakladKategorie.objects.get(nazev='Zboží / sklad').aktivni)
+        self.assertEqual(
+            NakladPolozka.objects.get(fio_id='fio:e-merge').kategorie_id, najmy.id,
+        )
+        nakup.refresh_from_db()
+        self.assertIsNone(nakup.parent_id)
+        self.assertEqual(
+            NakladPolozka.objects.get(fio_id='fio:zs-merge').kategorie_id, nakup.id,
+        )
+        rule.refresh_from_db()
+        self.assertEqual(rule.kategorie_id, najmy.id)

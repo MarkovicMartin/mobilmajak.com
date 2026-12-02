@@ -125,8 +125,13 @@ class DobropisFlexiTests(TestCase):
         self.assertEqual(fields['firma'], 'code:PARTNER-PL')
         self.assertEqual(fields['typDokl'], 'code:FAKTURA')
         self.assertEqual(fields['popis'], 'ODD zboží EU')
-        self.assertEqual(fields['sumZklZakl'], '-70.30')
-        self.assertEqual(fields['sumDphZakl'], '-14.76')
+        self.assertEqual(fields['nazFirmy'], 'PARTNER TELE.COM SP. Z O.O. S.K')
+        self.assertEqual(fields['ulice'], 'SOŁTYSOWSKA 22')
+        self.assertEqual(fields['ic'], '6792675514')
+        self.assertEqual(fields['dic'], 'PL6792675514')
+        self.assertEqual(fields['sumOsv'], '-70.30')
+        self.assertEqual(fields['sumZklZakl'], '0.00')
+        self.assertEqual(fields['sumDphZakl'], '0.00')
         self.assertEqual(fields['sumCelkem'], '-70.30')
         self.assertEqual(fields['duzpPuv'], '2026-11-11')
         self.assertEqual(fields['clenDph'], 'code:03-04, 43-44')
@@ -144,7 +149,7 @@ class DobropisFlexiTests(TestCase):
         self.assertEqual(fields['duzpUcto'], prijeti)
         self.assertEqual(fields['datUcto'], prijeti)
         self.assertEqual(doklad.stav, FinanceDoklad.STAV_ODESLANO_FLEXI)
-        self.assertEqual(doklad.dph_castka, Decimal('-14.76'))
+        self.assertEqual(doklad.dph_castka, Decimal('0.00'))
 
     @patch('finance.dobropis_flexi.is_flexi_sync_enabled', return_value=True)
     @patch('finance.dobropis_flexi.get_flexi_config', return_value=_FLEXI_CFG)
@@ -189,15 +194,18 @@ class PartnerteleDobropisExtractTests(TestCase):
         self.assertNotIn('2402', parsed.cislo_faktury)
         self.assertEqual(parsed.castka_celkem, '-43.55')
         self.assertEqual(parsed.castka_bez_dph, '-43.55')
-        self.assertEqual(parsed.dph_castka, '-9.15')
-        self.assertEqual(parsed.dph_sazba, 21)
+        self.assertEqual(parsed.dph_castka, '0.00')
+        self.assertEqual(parsed.dph_sazba, 0)
         self.assertEqual(parsed.datum_vystaveni, '2026-07-22')
         self.assertEqual(parsed.vs, '1000726')
         self.assertEqual(parsed.chyby, [])
 
     @override_settings(MEDIA_ROOT='/tmp/mobilmajak-finance-dobropis-test-media')
+    @patch('finance.dobropis_flexi.is_flexi_sync_enabled', return_value=True)
+    @patch('finance.dobropis_flexi.get_flexi_config', return_value=_FLEXI_CFG)
+    @patch('finance.dobropis_flexi.FlexiClient')
     @patch('finance.dobropis_flexi.extract_dobropis_file')
-    def test_davka_ulozi_ke_kontrole_bez_flexi(self, extract):
+    def test_davka_zapise_rovnou_do_flexi(self, extract, client_cls, _cfg, _enabled):
         from finance.faktura_extract import FakturaExtracted
         from finance.views import dobropisy
 
@@ -215,6 +223,14 @@ class PartnerteleDobropisExtractTests(TestCase):
             'text',
             {'method': 'pdf_text'},
         )
+        client = MagicMock()
+        client_cls.return_value = client
+        client.find_faktura_prijata.return_value = []
+        client.create_faktura_prijata.return_value = {
+            'flexi_id': '91',
+            'flexi_kod': 'PF401191/26',
+        }
+        client.upload_priloha.return_value = {'priloha_id': '9', 'status_code': 201}
         admin = WebUser.objects.create(
             id=9403,
             uzivatelske_jmeno='dobadmin2',
@@ -236,8 +252,10 @@ class PartnerteleDobropisExtractTests(TestCase):
         self.assertEqual(row['castka_celkem'], '-43.55')
         self.assertEqual(row['dph_castka'], '0.00')
         self.assertEqual(row['datum_vystaveni'], '2026-07-22')
-        self.assertEqual(row['stav'], FinanceDoklad.STAV_KE_KONTROLE)
-        self.assertFalse(row['flexi_id'])
+        self.assertEqual(row['stav'], FinanceDoklad.STAV_ODESLANO_FLEXI)
+        self.assertEqual(row['flexi_id'], '91')
+        client.create_faktura_prijata.assert_called_once()
+        client.upload_priloha.assert_called_once()
 
     @override_settings(MEDIA_ROOT='/tmp/mobilmajak-finance-dobropis-test-media')
     @patch('finance.dobropis_flexi.is_flexi_sync_enabled', return_value=True)
@@ -288,8 +306,10 @@ class PartnerteleDobropisExtractTests(TestCase):
         fields = client.create_faktura_prijata.call_args.args[0]
         self.assertEqual(fields['cisDosle'], '100/07/26/KFWZDWV')
         self.assertEqual(fields['sumCelkem'], '-43.55')
-        self.assertEqual(fields['sumZklZakl'], '-43.55')
-        self.assertEqual(fields['sumDphZakl'], '-9.15')
+        self.assertEqual(fields['sumOsv'], '-43.55')
+        self.assertEqual(fields['sumZklZakl'], '0.00')
+        self.assertEqual(fields['sumDphZakl'], '0.00')
+        self.assertEqual(fields['ic'], '6792675514')
         self.assertEqual(fields['clenKonVykDph'], 'code:A.2.')
         self.assertEqual(fields['sazbaDphZakl'], '23')
         doklad.refresh_from_db()

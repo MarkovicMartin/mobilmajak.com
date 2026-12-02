@@ -95,6 +95,38 @@ MERGE_GROUPS = [
 ]
 
 
+def _presun_a_deaktivuj(NakladKategorie, NakladPolozka, FioPravidlo, source_nazev, target):
+    source = NakladKategorie.objects.filter(nazev=source_nazev).first()
+    if source is None or source.pk == target.pk:
+        return
+    NakladPolozka.objects.filter(kategorie_id=source.pk).update(kategorie_id=target.pk)
+    FioPravidlo.objects.filter(kategorie_id=source.pk).update(kategorie_id=target.pk)
+    source.aktivni = False
+    source.save(update_fields=['aktivni'])
+
+
+def sloucit_energie_a_zbozi_sklad(NakladKategorie, NakladPolozka, FioPravidlo):
+    """Energie → Nájmy; Zboží / sklad → Nákup zboží / výkup (bez parenta)."""
+    najmy, _ = NakladKategorie.objects.get_or_create(
+        nazev='Nájmy',
+        defaults={'poradi': 300, 'typ_dph': 'z_faktury', 'aktivni': True},
+    )
+    _presun_a_deaktivuj(NakladKategorie, NakladPolozka, FioPravidlo, 'Energie', najmy)
+
+    nakup, _ = NakladKategorie.objects.get_or_create(
+        nazev='Nákup zboží / výkup',
+        defaults={'poradi': 901, 'typ_dph': 'z_faktury', 'aktivni': True, 'parent': None},
+    )
+    if nakup.parent_id is not None:
+        nakup.parent_id = None
+        nakup.save(update_fields=['parent_id'])
+    _presun_a_deaktivuj(NakladKategorie, NakladPolozka, FioPravidlo, 'Zboží / sklad', nakup)
+    # starý název ze seedu
+    _presun_a_deaktivuj(
+        NakladKategorie, NakladPolozka, FioPravidlo, 'Zboží – nákup sklad', nakup,
+    )
+
+
 def sloucit_kategorie(NakladKategorie, NakladPolozka, FioPravidlo):
     """Přesune položky a pravidla na cílové kategorie, zdroje deaktivuje."""
     for group in MERGE_GROUPS:

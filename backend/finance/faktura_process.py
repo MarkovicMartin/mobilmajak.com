@@ -105,7 +105,7 @@ def process_doklad_ocr(
     ocr_payload = {
         'meta': meta,
         'extracted': extracted.to_dict(),
-        'raw_text_preview': raw_text[:2000] if raw_text else '',
+        'raw_text_preview': raw_text[:12000] if raw_text else '',
     }
     _apply_extracted(
         doklad, extracted,

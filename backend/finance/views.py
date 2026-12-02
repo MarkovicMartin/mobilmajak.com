@@ -921,6 +921,8 @@ def doklady_ke_kontrole(request):
             FinanceDoklad.STAV_KE_KONTROLE,
             FinanceDoklad.STAV_NOVA,
         ),
+    ).exclude(
+        druh=FinanceDoklad.DRUH_DOBROPIS,
     ).select_related('naklad_polozka').order_by('-vytvoreno')
     from .prijata_navrh import sestav_navrh
 

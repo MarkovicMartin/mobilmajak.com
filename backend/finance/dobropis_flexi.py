@@ -23,6 +23,10 @@ logger = logging.getLogger(__name__)
 PARTNERTELE = {
     'firma': 'PARTNER-PL',
     'dodavatel_nazev': 'PARTNER TELE.COM SP. Z O.O. S.K',
+    'ulice': 'SOŁTYSOWSKA 22',
+    'mesto': 'KRAKÓW',
+    'psc': '31-589',
+    'ic': '6792675514',
     'dodavatel_dic': 'PL6792675514',
     'typ_dokl': 'FAKTURA',
     'popis': 'ODD zboží EU',
@@ -128,9 +132,8 @@ def flexi_dobropis_fields(
     datum_prijeti=None,
 ) -> dict:
     """
-    Záporná přijatá FA.
-    sumCelkem = základ (částka k zápočtu), DPH je zvlášť – stejně jako ODD zboží EU.
-    Datum přijetí a uplatnění DPH je den nahrání, ne datum na dokladu dodavatele.
+    Záporná přijatá FA. Na dokladu Partnertele je 0 % (reverse charge),
+    částka k úhradě je základ. Datum přijetí je den nahrání.
     """
     den = datum.isoformat()
     prijeti = (datum_prijeti or datum).isoformat()
@@ -139,6 +142,12 @@ def flexi_dobropis_fields(
     fields = {
         'typDokl': _code(nastaveni['typ_dokl']),
         'firma': _code(nastaveni['firma']),
+        'nazFirmy': PARTNERTELE['dodavatel_nazev'],
+        'ulice': PARTNERTELE['ulice'],
+        'mesto': PARTNERTELE['mesto'],
+        'psc': PARTNERTELE['psc'],
+        'ic': PARTNERTELE['ic'],
+        'dic': PARTNERTELE['dodavatel_dic'],
         'cisDosle': cislo,
         'varSym': vs,
         'datVyst': prijeti,
@@ -149,10 +158,15 @@ def flexi_dobropis_fields(
         'datSplat': den,
         'popis': popis[:255],
         'bezPolozek': True,
-        'sumZklZakl': _money(base),
-        'sumDphZakl': _money(vat),
         'sumCelkem': _money(base),
     }
+    if vat == 0:
+        fields['sumOsv'] = _money(base)
+        fields['sumZklZakl'] = '0.00'
+        fields['sumDphZakl'] = '0.00'
+    else:
+        fields['sumZklZakl'] = _money(base)
+        fields['sumDphZakl'] = _money(vat)
     if nastaveni.get('clen_dph'):
         fields['clenDph'] = _code(nastaveni['clen_dph'])
     if nastaveni.get('typ_uc_op'):
@@ -203,9 +217,7 @@ def vytvor_dobropis_partnertele(
     den = _parse_date(datum)
     base = _abs_money(castka, label='Částka dobropisu')
     explicit_dph = dph not in (None, '')
-    vat = _abs_money(dph, label='DPH') if explicit_dph else (
-        (base * PARTNERTELE['dph_sazba'] / Decimal('100')).quantize(_MONEY, rounding=ROUND_HALF_UP)
-    )
+    vat = _abs_money(dph, label='DPH') if explicit_dph else Decimal('0.00')
     symbol = (vs or '').strip() or var_sym_from_cislo(cislo)
     nastaveni = dobropis_nastaveni()
     text = (popis or '').strip() or nastaveni['popis']
@@ -228,7 +240,7 @@ def vytvor_dobropis_partnertele(
         castka_celkem=-base,
         castka_bez_dph=-base,
         dph_castka=-vat,
-        dph_sazba=int(PARTNERTELE['dph_sazba']),
+        dph_sazba=0 if vat == 0 else int(PARTNERTELE['dph_sazba']),
         stav=FinanceDoklad.STAV_SCHVALENO,
         druh=FinanceDoklad.DRUH_DOBROPIS,
         schvalil_user_id=user_id,
@@ -245,7 +257,7 @@ def vytvor_dobropis_partnertele(
 
 
 def ulozit_dobropis_ze_souboru(uploaded_file, *, user_id: int | None = None) -> FinanceDoklad:
-    """Uloží soubor a vyčte číslo, datum a částku. Do Flexi se ještě nezapisuje."""
+    """Uloží soubor, vyčte údaje a kompletní dobropis Partnertele hned zapíše do Flexi."""
     rel_path, _orig = save_doklad_file(uploaded_file)
     path = Path(settings.MEDIA_ROOT) / rel_path
     try:
@@ -263,7 +275,7 @@ def ulozit_dobropis_ze_souboru(uploaded_file, *, user_id: int | None = None) -> 
         vat = _parse_decimal(extracted.dph_castka) if extracted.dph_castka not in (None, '') else None
         bez = _parse_decimal(extracted.castka_bez_dph) if extracted.castka_bez_dph else base
         symbol = (extracted.vs or '').strip() or (var_sym_from_cislo(cislo) if cislo else '')
-        return FinanceDoklad.objects.create(
+        doklad = FinanceDoklad.objects.create(
             soubor=rel_path,
             dodavatel_nazev=(extracted.dodavatel_nazev or PARTNERTELE['dodavatel_nazev'])[:200],
             cislo_faktury=cislo[:64],
@@ -289,6 +301,9 @@ def ulozit_dobropis_ze_souboru(uploaded_file, *, user_id: int | None = None) -> 
                 'firma': nastaveni['firma'],
             },
         )
+        if cislo and den and base is not None and abs(base) > 0:
+            return odeslat_dobropis_do_flexi(doklad, reuse_existing=False)
+        return doklad
     except Exception:
         if path.is_file() and not FinanceDoklad.objects.filter(soubor=rel_path.replace('\\', '/')).exists():
             path.unlink(missing_ok=True)
@@ -398,8 +413,6 @@ def _zapsat(doklad: FinanceDoklad, *, reuse_existing: bool) -> dict:
     vat = abs(Decimal(doklad.dph_castka if doklad.dph_castka is not None else 0)).quantize(
         _MONEY, rounding=ROUND_HALF_UP,
     )
-    if vat == 0:
-        vat = (base * PARTNERTELE['dph_sazba'] / Decimal('100')).quantize(_MONEY, rounding=ROUND_HALF_UP)
     popis = (detail.get('popis') or nastaveni['popis']).strip()
     fields = flexi_dobropis_fields(
         cislo=doklad.cislo_faktury,

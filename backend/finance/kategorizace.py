@@ -38,19 +38,16 @@ KAT_DOPRAVA = 'Doprava'
 KAT_SPOTREBA = 'Spotřeba prodejny'
 KAT_ZBOZI_NAKUP = 'Nákup zboží / výkup'
 KAT_ZBOZI_NAKUP_LEGACY = 'Zboží – nákup sklad'
-KAT_ENERGIE = 'Energie'
 KAT_REKLAMA = 'Reklama'
+KAT_REKLAMA_ONLINE = 'Reklama – firma / online'
 KAT_UCETNICTVI = 'Účetnictví'
 KAT_VICENAKLADY = 'Vícenáklady'
 KAT_UVERY = 'Úvěry'
 KAT_STORNO = 'Storno objednávky'
 
 # Účty, u kterých už stejná protistrana spadla do jedné kategorie.
-# Obecné textové pravidlo (třeba „e.on“) sem nepatří: část faktur za elektřinu
-# je schválně na konkrétním účtu v Nájmech a DB pravidlo s nižším id má přednost
-# až na serveru. Vestavěné pravidlo běží dřív, proto jen přesný účet.
 _UCET_KATEGORIE = (
-    ('10014-1703621', KAT_ENERGIE, 'ucet:eon'),
+    ('10014-1703621', KAT_NAJMY, 'ucet:eon'),
     ('40002-50404011', KAT_VICENAKLADY, 'ucet:kooperativa'),
     ('7200150267', KAT_ZBOZI_NAKUP, 'ucet:sapakova'),
     ('2502741916', KAT_MZDY, 'ucet:bajtek'),
@@ -75,7 +72,7 @@ _REFUND_PRAVIDLA = (
     (r'vratka zalohy|vraceni zalohy|storno zakazk', KAT_STORNO, 'vratka_storno'),
 )
 _TEXT_PRAVIDLA = (
-    (r'\bdph\b', KAT_UCETNICTVI, 'dph'),
+    # DPH z pokladny („Vratka DPH“) sem nepatří – jen bankovní odvod DPH.
     (r'\burok\b', KAT_UVERY, 'urok'),
     (r'souhrnna polozka|poplatek za pravo', KAT_VICENAKLADY, 'banka_poplatek'),
     (r'inkaso prp|splatkovy ucet', KAT_UVERY, 'splatkovy_ucet'),
@@ -90,6 +87,10 @@ _TEXT_PRAVIDLA = (
     (r'kavovar|espresso emergency', KAT_SPOTREBA, 'kavovar'),
     (r'pojisteni prodej', KAT_VICENAKLADY, 'pojisteni_prodejny'),
     (r'eva sapakova', KAT_ZBOZI_NAKUP, 'sapakova'),
+    # Kartové „Nákup:“ – dřív padalo všechno na VS 1999 → IT
+    (r'megaknihy|\bdpd\b|joom,|gamers.outlet|top-obaly', KAT_ZBOZI_NAKUP, 'karta_zbozi'),
+    (r'baselinker|smartsupp|google\*workspace|workspace.?mobil', KAT_IT, 'karta_it'),
+    (r'google\*ads', KAT_REKLAMA_ONLINE, 'karta_reklama'),
     (
         r'fixed zone|\bksix\b|mironet|smart stores|vsp data|mobilni telefony'
         r'|express[- ]servis|mobil pro vas',
@@ -101,7 +102,7 @@ _TEXT_PRAVIDLA = (
 # Stejná logika pro DB, aby ji uměl i server bez nového kódu.
 # Texty jsou literály (s diakritikou i bez) – DB neskládá ASCII.
 DOPLNKOVA_DB = (
-    ('10014-1703621', '', KAT_ENERGIE, False),
+    ('10014-1703621', '', KAT_NAJMY, False),
     ('40002-50404011', '', KAT_VICENAKLADY, False),
     ('7200150267', '', KAT_ZBOZI_NAKUP, False),
     ('2502741916', '', KAT_MZDY, False),
@@ -124,7 +125,6 @@ DOPLNKOVA_DB = (
     ('', 'vraceni zalohy', KAT_STORNO, False),
     ('', 'storno zakázky', KAT_STORNO, False),
     ('', 'storno zakazky', KAT_STORNO, False),
-    ('', 'dph', KAT_UCETNICTVI, False),
     ('', 'úrok', KAT_UVERY, False),
     ('', 'urok', KAT_UVERY, False),
     ('', 'souhrnná položka', KAT_VICENAKLADY, False),
@@ -164,6 +164,22 @@ DOPLNKOVA_DB = (
     ('', 'mobil pro vas', KAT_ZBOZI_NAKUP, False),
     ('', 'náhradní díl', KAT_ZBOZI_NAKUP, False),
     ('', 'nahradni dil', KAT_ZBOZI_NAKUP, False),
+    ('', 'krytoland', KAT_ZBOZI_NAKUP, False),
+    ('', 'alza.cz', KAT_ZBOZI_NAKUP, False),
+    ('', 'ALZA.CZ', KAT_ZBOZI_NAKUP, False),
+    ('', 'servisnidily', KAT_ZBOZI_NAKUP, False),
+    ('', 'impacto', KAT_ZBOZI_NAKUP, False),
+    ('', 'gsm-market', KAT_ZBOZI_NAKUP, False),
+    ('', 'tvrzenaskla', KAT_ZBOZI_NAKUP, False),
+    ('', 'PT-MOBIL', KAT_ZBOZI_NAKUP, False),
+    ('', 'platba za zbozi', KAT_ZBOZI_NAKUP, False),
+    ('', 'platba za zboží', KAT_ZBOZI_NAKUP, False),
+    ('', 'megaknihy', KAT_ZBOZI_NAKUP, False),
+    ('', 'DPD preje', KAT_ZBOZI_NAKUP, False),
+    ('', 'BASELINKER', KAT_IT, False),
+    ('', 'SMARTSUPP', KAT_IT, False),
+    ('', 'GOOGLE*WORKSPACE', KAT_IT, False),
+    ('', 'GOOGLE*ADS', KAT_REKLAMA_ONLINE, False),
     ('', 'spotřební', KAT_SPOTREBA, False),
     ('', 'spotrebni', KAT_SPOTREBA, False),
     ('', 'oprava stavu pokladny', '', True),
@@ -226,13 +242,12 @@ def _kat_zbozi_nakup() -> int | None:
     existing = _kat(KAT_ZBOZI_NAKUP) or _kat(KAT_ZBOZI_NAKUP_LEGACY)
     if existing:
         return existing
-    parent = NakladKategorie.objects.filter(nazev='Zboží / sklad').first()
     row, _ = NakladKategorie.objects.get_or_create(
         nazev=KAT_ZBOZI_NAKUP,
         defaults={
             'poradi': 901,
             'typ_dph': NakladKategorie.TYP_DPH_Z_FAKTURY,
-            'parent': parent,
+            'parent': None,
             'aktivni': True,
         },
     )
@@ -247,12 +262,51 @@ def _zasilkovna_prodejna(text: str) -> int | None:
 
 
 def _najem_match(text: str) -> tuple[int | None, bool]:
+    """Nájem jen když je ve zprávě nájem/nájemné, nebo energie/služby od pronajímatele.
+
+    V popisu často je jen značka prodejny (sternberk objednavka, vsetin alza) –
+    to není nájem. „pronájem ntb“ taky ne (IT / leasing).
+    Energie od Tesco/Globus/Senimo/Galerie je součást nájmu → Nájmy.
+    """
+    folded = _ascii_cz(text.lower())
+    is_najem = bool(re.search(r'(?<![a-z])najem', folded))
+    # Fio u Kauflandu ořezává text na „… - n“ (= nájemné)
+    if not is_najem and 'kaufland' in folded and re.search(r'-\s*n\s*$', folded):
+        is_najem = True
+    # energie / voda od nákupního centra = součást nájmu
+    if not is_najem and 'energi' in folded and any(
+        k in folded for k in ('globus', 'tesco', 'senimo', 'galerie', 'kaufland')
+    ):
+        is_najem = True
+    # E.ON elektřina = také Nájmy (kategorie Energie zrušena)
+    if not is_najem and ('e.on' in folded or 'eon energie' in folded):
+        is_najem = True
+    if not is_najem:
+        return None, False
     for needle, prodejna_id in _NAJEM_KEYWORDS:
-        if needle in text:
+        if needle in folded:
             return prodejna_id, True
-    if 'najem' in text or 'nájem' in text:
-        return None, True
-    return None, False
+    return None, True
+
+
+def _is_eshop_objednavka(folded: str) -> bool:
+    if 'krytoland' in folded or 'megaknihy' in folded:
+        return True
+    if 'alza.cz' in folded or (re.search(r'\balza\b', folded) and 'objednavka' in folded):
+        return True
+    if re.search(r'\balza\b', folded) and 'nakup:' in folded:
+        return True
+    if re.search(r'\bdpd\b', folded):
+        return True
+    if any(
+        k in folded
+        for k in (
+            'servisnidily', 'atcmobile', 'impacto', 'gsm-market',
+            'tvrzenaskla', 'pt-mobil', 'rajnaplni', 'top-obaly',
+        )
+    ):
+        return True
+    return False
 
 
 def _mzdy_admin(text: str) -> bool:
@@ -297,7 +351,7 @@ def _apply_fio_builtin(text: str) -> KategorizaceVysledek | None:
             return KategorizaceVysledek(
                 NakladPolozka.STAV_ZARAZENO, kid, None, False, True, 'fio:facebook',
             )
-    if ('eska posta' in text or 'ceska posta' in text or 'česká pošta' in text) and 'prepravne' in text:
+    if 'eska posta' in text or 'ceska posta' in text or 'česká pošta' in text:
         kid = _kat(KAT_DOPRAVA)
         if kid:
             return KategorizaceVysledek(
@@ -315,7 +369,7 @@ def _apply_fio_builtin(text: str) -> KategorizaceVysledek | None:
             return KategorizaceVysledek(
                 NakladPolozka.STAV_ZARAZENO, kid, None, False, True, 'fio:hosting',
             )
-    if 'divadelni pikola' in text or ('promo' in text and 'olomouc' in text):
+    if 'pikola' in text or ('promo' in text and 'olomouc' in text):
         kid = _kat(KAT_SPOTREBA)
         if kid:
             return KategorizaceVysledek(
@@ -453,6 +507,11 @@ def apply_builtin_rules(row: dict, zdroj: str = '', prodejna_id: int | None = No
         ucet = _apply_ucet_rules(row)
         if ucet:
             return ucet
+        # „dph zari/srpen“ na FU – ne „Vratka DPH“ z kasy
+        if re.search(r'\bdph\b', folded):
+            hit = _vysledek(KAT_UCETNICTVI, 'dph')
+            if hit:
+                return hit
 
     if zdroj == NakladPolozka.ZDROJ_SYMPLIO_POKLADNA:
         if _is_prevod_pokladny(text):
@@ -540,6 +599,22 @@ def apply_builtin_rules(row: dict, zdroj: str = '', prodejna_id: int | None = No
             return KategorizaceVysledek(
                 NakladPolozka.STAV_ZARAZENO, kid, None, False, True, 'codaruina_splatka',
             )
+
+    if 'alza' in folded and 'pronajem' in folded:
+        kid = _kat(KAT_IT)
+        if kid:
+            return KategorizaceVysledek(
+                NakladPolozka.STAV_ZARAZENO, kid, None, False, True, 'alza_pronajem',
+            )
+
+    refund = _first_text_rule(folded, _REFUND_PRAVIDLA)
+    if refund:
+        return refund
+
+    if _is_eshop_objednavka(folded) or (is_bank_zdroj(zdroj) and _is_nakup_zbozi(text)):
+        hit = _vysledek(KAT_ZBOZI_NAKUP, 'nakup_zbozi')
+        if hit:
+            return hit
 
     najem_prodejna, is_najem = _najem_match(text)
     if is_najem:

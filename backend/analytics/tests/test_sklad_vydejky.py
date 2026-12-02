@@ -152,3 +152,20 @@ class VydejkyServiceTests(TestCase):
         totals = vydejky_totals(qs)
         self.assertEqual(totals['doklady'], 1)
         self.assertEqual(totals['polozky'], 1)
+        self.assertEqual(totals['castka'], -65.09)
+
+    def test_vydejky_totals_castka_not_multiplied_by_lines(self):
+        SkladVydejkaPolozka.objects.create(
+            doklad_id='S202681000108',
+            kod='P999',
+            nazev='Další',
+            pocet_kusu=1,
+            cena_ks_bez_dph=Decimal('1'),
+            cena_celkem_bez_dph=Decimal('1'),
+            vystaveno='2026-01-07',
+        )
+        qs = vydejky_queryset_for_month(2026, 1)
+        totals = vydejky_totals(qs)
+        self.assertEqual(totals['doklady'], 1)
+        self.assertEqual(totals['polozky'], 2)
+        self.assertEqual(totals['castka'], -65.09)

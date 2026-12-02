@@ -726,13 +726,21 @@ function PayrollPanel({ month, onExport }) {
         );
     }, [dobropisyRows, vydejkyRows]);
 
-    const returnsGrandTotals = useMemo(() => ({
-        dobropisy: dobropisyTotals.polozky || 0,
-        rucni: vydejkyDuvodTotals.rucni || 0,
-        spotreba: vydejkyDuvodTotals.spotreba || 0,
-        reklamace: vydejkyDuvodTotals.reklamace || 0,
-        castka: (Number(dobropisyTotals.castka) || 0) + (Number(vydejkyTotals.castka) || 0),
-    }), [dobropisyTotals, vydejkyTotals, vydejkyDuvodTotals]);
+    const returnsGrandTotals = useMemo(() => {
+        const haveDobropisy = !(dobropisyTotals.polozky > 0) || dobropisyRows.length > 0;
+        const haveVydejky = !(vydejkyTotals.doklady > 0) || vydejkyRows.length > 0;
+        const rowsReady = haveDobropisy && haveVydejky && (dobropisyRows.length > 0 || vydejkyRows.length > 0);
+        const castka = rowsReady
+            ? returnsPersonGroups.reduce((sum, group) => sum + group.castky.celkem, 0)
+            : (Number(dobropisyTotals.castka) || 0) + (Number(vydejkyTotals.castka) || 0);
+        return {
+            dobropisy: dobropisyTotals.polozky || 0,
+            rucni: vydejkyDuvodTotals.rucni || 0,
+            spotreba: vydejkyDuvodTotals.spotreba || 0,
+            reklamace: vydejkyDuvodTotals.reklamace || 0,
+            castka,
+        };
+    }, [dobropisyTotals, vydejkyTotals, vydejkyDuvodTotals, dobropisyRows.length, vydejkyRows.length, returnsPersonGroups]);
 
     const returnsHasData = returnsGrandTotals.dobropisy > 0
         || returnsGrandTotals.rucni > 0

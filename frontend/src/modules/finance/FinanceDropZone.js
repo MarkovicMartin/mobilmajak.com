@@ -13,6 +13,7 @@ const FinanceDropZone = ({
     disabled = false,
     compact = false,
     label = 'Přetáhněte fakturu sem nebo klepněte pro výběr',
+    hint = 'PDF z mailu, průzkumníku nebo foto ze skeneru',
 }) => {
     const [dragOver, setDragOver] = useState(false);
     const inputRef = useRef(null);
@@ -81,7 +82,7 @@ const FinanceDropZone = ({
             />
             <span className="finance-dropzone__icon" aria-hidden>📄</span>
             <span className="finance-dropzone__label">{label}</span>
-            <span className="finance-dropzone__hint">PDF z mailu, průzkumníku nebo foto ze skeneru</span>
+            <span className="finance-dropzone__hint">{hint}</span>
         </div>
     );
 };

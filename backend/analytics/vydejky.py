@@ -95,15 +95,19 @@ def _vazba_prodej_info(vazba: str | None) -> dict:
 
 
 def vydejky_totals(qs) -> dict:
-    agg = qs.aggregate(
-        doklady=Count('doklad'),
-        polozky=Count('polozky'),
+    # Součet částky nesmí jít ve stejném dotazu jako Count('polozky'):
+    # join na položky by částku dokladu započítal tolikrát, kolik má řádků.
+    header = qs.aggregate(
+        doklady=Count('pk'),
         castka=Sum('castka_s_dph'),
     )
+    from analytics.models import SkladVydejkaPolozka
+
+    polozky = SkladVydejkaPolozka.objects.filter(doklad__in=qs.values('pk')).count()
     return {
-        'doklady': int(agg['doklady'] or 0),
-        'polozky': int(agg['polozky'] or 0),
-        'castka': float(agg['castka'] or 0),
+        'doklady': int(header['doklady'] or 0),
+        'polozky': int(polozky or 0),
+        'castka': float(header['castka'] or 0),
     }
 
 
@@ -113,17 +117,26 @@ def vydejky_summary_by_spravce(qs) -> list[dict]:
         .exclude(spravce='')
         .values('spravce')
         .annotate(
-            doklady=Count('doklad'),
-            polozky=Count('polozky'),
+            doklady=Count('pk'),
             castka=Sum('castka_s_dph'),
         )
         .order_by('-doklady', 'spravce')
     )
+    from analytics.models import SkladVydejkaPolozka
+
+    polozky_by_spravce = {
+        row['doklad__spravce']: int(row['polozky'] or 0)
+        for row in (
+            SkladVydejkaPolozka.objects.filter(doklad__in=qs.values('pk'))
+            .values('doklad__spravce')
+            .annotate(polozky=Count('id'))
+        )
+    }
     return [
         {
             'spravce': row['spravce'],
             'doklady': int(row['doklady'] or 0),
-            'polozky': int(row['polozky'] or 0),
+            'polozky': polozky_by_spravce.get(row['spravce'], 0),
             'castka': float(row['castka'] or 0),
         }
         for row in rows

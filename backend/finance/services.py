@@ -790,7 +790,7 @@ def get_finance_counts() -> dict:
                 FinanceDoklad.STAV_KE_KONTROLE,
                 FinanceDoklad.STAV_NOVA,
             ),
-        ).count(),
+        ).exclude(druh=FinanceDoklad.DRUH_DOBROPIS).count(),
     }
 
 

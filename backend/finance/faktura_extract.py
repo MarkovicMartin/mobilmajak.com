@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass, field
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from io import BytesIO
 from pathlib import Path
 
@@ -17,19 +17,91 @@ from .ocr_deps import configure_pytesseract, which_ocr_bin
 logger = logging.getLogger(__name__)
 
 _AMOUNT_RE = re.compile(
-    # Číslo nesmí navazovat na kód modelu (G981) ani na EAN uprostřed tokenu.
-    r'(?<![A-Za-z0-9])(?P<num>\d{1,3}(?:[ \u00a0]\d{3})*(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)',
+    # Celé číslo, ne prefix kódu (625 z 6257). Tečka může být tisícový oddělovač.
+    r'(?<![A-Za-z0-9])(?P<num>'
+    r'\d{1,3}(?:\.\d{3})+,\d{1,2}'
+    r'|\d{1,3}(?:\.\d{3})+'
+    r'|\d{1,3}(?:[ \u00a0]\d{3})+(?:[.,]\d{1,2})?'
+    r'|\d+[.,]\d{1,2}'
+    r'|\d+'
+    r')(?!\d)',
 )
 _ICO_RE = re.compile(
     r'\bI[ČC]O?(?:\s*\(\s*CIN\s*\))?\s*[:.]?\s*(?P<ico>\d{8})\b',
     re.I,
 )
-# Shoptet: „3 508,24 Kč 21 % 736,74 Kč 4 244,98 Kč“ (řádek položky i součet DPH).
-_MONEY_TOKEN = r'\d{1,3}(?:[ \u00a0]\d{3})*[.,]\d{2}|\d+[.,]\d{2}'
+# Shoptet: „3 508,24 Kč 21 % 736,74 Kč 4 244,98 Kč“; telefony: „1.091,74“ / „1.321“.
+_MONEY_TOKEN = (
+    r'\d{1,3}(?:\.\d{3})+,\d{2}'
+    r'|\d{1,3}(?:\.\d{3})+'
+    r'|\d{1,3}(?:[ \u00a0]\d{3})+[.,]\d{2}'
+    r'|\d{1,3}(?:[ \u00a0]\d{3})+'
+    r'|\d+[.,]\d{2}'
+)
+# Jablečné / Shoptet: základ → sazba → DPH → celkem.
 _VAT_RECAP_RE = re.compile(
     rf'(?P<base>{_MONEY_TOKEN})[ \t\u00a0]*(?:Kč|Kc|CZK)?[ \t\u00a0]+'
     rf'(?P<rate>21|15|12|10)[ \t\u00a0]*%[ \t\u00a0]+'
     rf'(?P<vat>{_MONEY_TOKEN})[ \t\u00a0]*(?:Kč|Kc|CZK)?[ \t\u00a0]+'
+    rf'(?P<total>{_MONEY_TOKEN})',
+    re.I,
+)
+# Mobilní telefony / Mironet: sazba → základ → DPH → celkem („21 % 830,58 174,42 1.005“).
+_VAT_RECAP_RATE_FIRST_RE = re.compile(
+    rf'(?P<rate>21|15|12|10)[ \t\u00a0]*%[ \t\u00a0]+'
+    rf'(?P<base>{_MONEY_TOKEN})[ \t\u00a0]*(?:Kč|Kc|CZK)?[ \t\u00a0]+'
+    rf'(?P<vat>{_MONEY_TOKEN})[ \t\u00a0]*(?:Kč|Kc|CZK)?[ \t\u00a0]+'
+    rf'(?P<total>{_MONEY_TOKEN})',
+    re.I,
+)
+# Pohoda (Xiaomi): „1 808,001 494,21 313,79Součet položek“ = celkem+základ+DPH slepené.
+_SOUCET_POLOZEK_RE = re.compile(
+    rf'(?P<total>{_MONEY_TOKEN})(?P<base>{_MONEY_TOKEN})[ \t\u00a0]+'
+    rf'(?P<vat>{_MONEY_TOKEN})\s*Sou[cč]et\s*[Pp]olo[zž]ek',
+    re.I,
+)
+# Pohoda panel: „1 494,21 21% 313,79 1 808,00“ (základ → sazba → DPH → celkem).
+_VAT_RECAP_POHODA_RE = re.compile(
+    rf'(?P<base>{_MONEY_TOKEN})[ \t\u00a0]+'
+    rf'(?P<rate>21|15|12|10)[ \t\u00a0]*%[ \t\u00a0]*'
+    rf'(?P<vat>{_MONEY_TOKEN})[ \t\u00a0]+'
+    rf'(?P<total>{_MONEY_TOKEN})',
+    re.I,
+)
+# ppm / pokladní rekapitulace: „21 2 977.81 625.34 3 603.15“ (sazba bez %).
+_VAT_RECAP_RATE_BARE_RE = re.compile(
+    rf'(?:^|[\n\r])[ \t\u00a0]*(?P<rate>21|15|12|10)[ \t\u00a0]+'
+    rf'(?P<base>{_MONEY_TOKEN})[ \t\u00a0]+'
+    rf'(?P<vat>{_MONEY_TOKEN})[ \t\u00a0]+'
+    rf'(?P<total>{_MONEY_TOKEN})',
+    re.I,
+)
+# FIXED.zone (strana 2): Celkem bez DPH / Výstupní DPH / Celkem.
+_FIXED_ZONE_SUMMARY_RE = re.compile(
+    rf'Celkem\s+bez\s+DPH\s+(?P<base>{_MONEY_TOKEN})\s*(?:CZK|Kč|Kc)?\s+'
+    rf'V[yý]stupn[ií]\s+DPH\s+(?P<rate>\d+(?:[.,]\d+)?)\s*%\s+'
+    rf'(?P<vat>{_MONEY_TOKEN})\s*(?:CZK|Kč|Kc)?\s+'
+    rf'Celkem\s+(?P<total>{_MONEY_TOKEN})\s*(?:CZK|Kč|Kc)?',
+    re.I,
+)
+# FIXED.zone tabulka: A1 21,00 … 5 632,49CZK 1 182,82CZK (celkem = základ+DPH).
+_FIXED_ZONE_A1_RE = re.compile(
+    rf'\bA1\s+(?P<rate>\d+(?:[.,]\d+)?)\s+'
+    rf'Tuzemsk[aá]\s+v[yý]stupn[ií]\s+da[nň][^\n]{{0,40}}?'
+    rf'(?P<base>{_MONEY_TOKEN})\s*(?:CZK|Kč|Kc)?\s*'
+    rf'(?P<vat>{_MONEY_TOKEN})\s*(?:CZK|Kč|Kc)?',
+    re.I,
+)
+# BAKR (strana 2, sloupce pod sebou): Základ / DPH (zaokr.) / Celkem.
+_BAKR_VAT_BLOCK_RE = re.compile(
+    rf'DPH\s*%\s+'
+    rf'(?P<rate>21|15|12|10)\s*%\s+'
+    rf'Zaokr\.:?\s+'
+    rf'Z[aá]klad\s+'
+    rf'(?P<base>{_MONEY_TOKEN})\s+'
+    rf'DPH\s*\(zaokr\.?\)\s+'
+    rf'(?P<vat>{_MONEY_TOKEN})\s+'
+    rf'Celkem\s+'
     rf'(?P<total>{_MONEY_TOKEN})',
     re.I,
 )
@@ -462,18 +534,22 @@ def _parse_text_fields(text: str) -> FakturaExtracted:
     result.castka_celkem = _find_amount_near(text, (
         'celkem k úhradě', 'celkem k uhrade', 'k úhradě', 'k uhrade',
         'celkem včetně dph', 'celkem vč. dph', 'celkem vč dph',
+        'celková hodnota faktury', 'fakturace celkem', 'celkem za doklad',
+        'celkem Kč', 'celkem kc',
         'amount due', 'total amount', 'grand total',
         'celkem', 'total',
     ), prefer_largest=True)
     result.castka_bez_dph = _find_amount_near(text, (
-        'základ daně', 'zaklad dane', 'základ DPH', 'zaklad dph',
+        'celkem bez dph', 'základ daně', 'zaklad dane', 'základ DPH', 'zaklad dph',
         'základ', 'zaklad', 'bez dph', 'bez DPH', 'tax base', 'net amount',
     ))
+    # Ne „daň“ – chytá „daňový doklad“ a bere adresu / IČ jako DPH.
     result.dph_castka = _find_amount_near(text, (
+        'částka dph', 'castka dph', 'výstupní dph', 'vystupni dph',
         'celkem dph', 'celkem DPH', 'výše dph', 'vyse dph',
         'dph 21%', 'dph 12%', 'dph 21', 'dph 12',
         'vat amount', 'mwst',
-        'dph', 'daň', 'vat',
+        'dph', 'vat',
     ), skip_percent_rates=True)
     if result.dph_castka:
         low = text.lower()
@@ -506,34 +582,88 @@ def _parse_text_fields(text: str) -> FakturaExtracted:
             ):
                 result.dph_castka = str(computed_dph)
                 dph = computed_dph
-        if not result.castka_celkem and bez is not None and dph is not None:
+        # Nedopočítávej celkem z kódu zboží (DPH ≥ základ je vždy podezřelé).
+        if (
+            not result.castka_celkem
+            and bez is not None
+            and dph is not None
+            and dph > 0
+            and dph < bez
+        ):
             result.castka_celkem = str((bez + dph).quantize(Decimal('0.01')))
+            celk = Decimal(result.castka_celkem)
+        # Krytoland / Caseland: na FA je jen částka s DPH → zpětný dopočet 21 %.
+        if (
+            celk is not None
+            and celk > 0
+            and bez is None
+            and (dph is None or dph >= celk)
+        ):
+            rate = Decimal(result.dph_sazba or 21)
+            bez = (celk * Decimal(100) / (Decimal(100) + rate)).quantize(
+                Decimal('0.01'), rounding=ROUND_HALF_UP,
+            )
+            dph = (celk - bez).quantize(Decimal('0.01'))
+            result.castka_bez_dph = str(bez)
+            result.dph_castka = str(dph)
+            result.dph_sazba = int(rate)
     except InvalidOperation:
         pass
     return result
 
 
+def _parse_vat_rate(raw: str | None, default: int = 21) -> int:
+    if not raw:
+        return default
+    try:
+        return int(Decimal(str(raw).replace(',', '.').split('.')[0]))
+    except (InvalidOperation, ValueError):
+        return default
+
+
 def _apply_vat_recap(result: FakturaExtracted, text: str) -> None:
-    """Největší řádek „základ, sazba %, daň, celkem“. Položky jsou menší než součet."""
+    """Největší řádek rekapitulace DPH (panel dole). Položky jsou menší než součet."""
     best = None
     best_total = None
-    for match in _VAT_RECAP_RE.finditer(text or ''):
-        base = _normalize_amount_str(match.group('base'))
-        vat = _normalize_amount_str(match.group('vat'))
-        total = _normalize_amount_str(match.group('total'))
-        if not base or not vat or not total:
-            continue
+
+    def consider(base: str | None, vat: str | None, total: str | None, rate: int) -> None:
+        nonlocal best, best_total
+        if not base or not vat:
+            return
         try:
-            base_d, vat_d, total_d = Decimal(base), Decimal(vat), Decimal(total)
+            base_d, vat_d = Decimal(base), Decimal(vat)
+            if total:
+                total_d = Decimal(total)
+            else:
+                total_d = (base_d + vat_d).quantize(Decimal('0.01'))
+                total = str(total_d)
         except InvalidOperation:
-            continue
+            return
         if base_d <= 0 or vat_d < 0 or total_d <= 0:
-            continue
+            return
         if abs((base_d + vat_d) - total_d) > Decimal('0.05'):
-            continue
+            return
         if best_total is None or total_d > best_total:
             best_total = total_d
-            best = (base, vat, total, int(match.group('rate')))
+            best = (base, vat, total, rate)
+
+    patterns = (
+        (_VAT_RECAP_RE, True, True),
+        (_VAT_RECAP_RATE_FIRST_RE, True, True),
+        (_VAT_RECAP_POHODA_RE, True, True),
+        (_VAT_RECAP_RATE_BARE_RE, True, True),
+        (_FIXED_ZONE_SUMMARY_RE, True, True),
+        (_BAKR_VAT_BLOCK_RE, True, True),
+        (_SOUCET_POLOZEK_RE, False, True),
+        (_FIXED_ZONE_A1_RE, True, False),
+    )
+    for regex, has_rate, has_total in patterns:
+        for match in regex.finditer(text or ''):
+            base = _normalize_amount_str(match.group('base'))
+            vat = _normalize_amount_str(match.group('vat'))
+            total = _normalize_amount_str(match.group('total')) if has_total else None
+            rate = _parse_vat_rate(match.group('rate') if has_rate else None)
+            consider(base, vat, total, rate)
     if not best:
         return
     result.castka_bez_dph, result.dph_castka, result.castka_celkem, result.dph_sazba = best
@@ -627,11 +757,22 @@ def _find_amount_near(
                     continue
                 if d < Decimal('1'):
                     continue
+                # EAN / katalogové číslo (8+ číslic bez desetin) není částka.
+                if d == d.to_integral_value() and d >= Decimal('10000000'):
+                    continue
                 # „21%“ / „21 %“ je sazba, ne částka (jinak základ = 21 a DPH = celkem − 21).
                 if re.match(r'\s*%', snippet[m.end():m.end() + 4]):
                     continue
                 values.append(d)
             if values:
+                if prefer_largest:
+                    # „vložka 449674“ u Celkem Kč není úhrada.
+                    moneyish = [
+                        v for v in values
+                        if not (v == v.to_integral_value() and v >= Decimal('100000'))
+                    ]
+                    if moneyish:
+                        values = moneyish
                 chosen = max(values) if prefer_largest else values[0]
                 return str(chosen.quantize(Decimal('0.01')))
             start = idx + len(kw)
@@ -639,11 +780,21 @@ def _find_amount_near(
 
 
 def _normalize_amount_str(value: str) -> str | None:
-    s = (value or '').replace('\u00a0', ' ').replace(' ', '').replace(',', '.')
-    # OCR: 1.210.00 → 1210.00 (tisíce tečkami)
-    if s.count('.') > 1:
-        parts = s.split('.')
-        s = ''.join(parts[:-1]) + '.' + parts[-1]
+    s = (value or '').replace('\u00a0', ' ').replace(' ', '')
+    if not s:
+        return None
+    # 1.091,74 / 1.210,50 → tisíce tečkou, desetiny čárkou
+    if re.fullmatch(r'\d{1,3}(?:\.\d{3})+,\d{1,2}', s):
+        s = s.replace('.', '').replace(',', '.')
+    # 1.321 / 1.005 → celé tisíce tečkou (mobilprovás „Celkem vč. DPH“)
+    elif re.fullmatch(r'\d{1,3}(?:\.\d{3})+', s):
+        s = s.replace('.', '')
+    else:
+        s = s.replace(',', '.')
+        # OCR: 1.210.00 → 1210.00
+        if s.count('.') > 1:
+            parts = s.split('.')
+            s = ''.join(parts[:-1]) + '.' + parts[-1]
     try:
         return str(Decimal(s).quantize(Decimal('0.01')))
     except InvalidOperation:

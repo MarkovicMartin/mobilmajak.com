@@ -162,12 +162,21 @@ const FinanceDobropisyPanel = () => {
         setMessage('');
         try {
             const data = await financeAPI.uploadDobropisy(files);
-            const n = data?.doklady?.length || 0;
+            const doklady = Array.isArray(data?.doklady) ? data.doklady : [];
+            const zapsano = doklady.filter((d) => d.stav === 'odeslano_flexi').length;
+            const ceka = doklady.length - zapsano;
             const chyby = Array.isArray(data?.chyby) ? data.chyby : [];
-            const fail = chyby.map((c) => `${c.soubor}: ${c.error}`).join(' ');
-            setMessage(n
-                ? `Vyčteno ${n} ${n === 1 ? 'dobropis' : n < 5 ? 'dobropisy' : 'dobropisů'}. Zkontrolujte částky a pak je zapište do Flexi.`
-                : 'Nic nového se neuložilo.');
+            const flexiChyby = doklady
+                .filter((d) => d.flexi && d.flexi.ok === false && d.flexi.error)
+                .map((d) => `${d.cislo_faktury || 'dobropis'}: ${d.flexi.error}`);
+            const fail = [
+                ...chyby.map((c) => `${c.soubor}: ${c.error}`),
+                ...flexiChyby,
+            ].join(' ');
+            const parts = [];
+            if (zapsano) parts.push(`Do Flexi zapsáno ${zapsano}.`);
+            if (ceka) parts.push(`${ceka} zůstalo k doplnění, do Flexi nešlo.`);
+            setMessage(parts.join(' ') || 'Nic nového se neuložilo.');
             if (fail) setError(fail);
             load();
         } catch (e) {
@@ -245,14 +254,15 @@ const FinanceDobropisyPanel = () => {
     return (
         <section className="finance-panel">
             <p className="finance-panel__intro">
-                Nahrajte víc dobropisů Partnertele naráz. Vyčte se číslo dokladu, datum a částka k úhradě.
-                Do Flexi se zapíše až po kontrole.
+                Nahrajte víc dobropisů Partnertele naráz. Vyčtený doklad se hned zapíše do Flexi.
+                K doplnění tu zůstane jen ten, u kterého chybí číslo, datum nebo částka.
             </p>
             <div className="finance-kontrola-upload">
                 <FinanceDropZone
                     multiple
                     disabled={uploading}
                     label={uploading ? 'Vyčítám…' : 'Přetáhněte dobropisy sem nebo vyberte víc souborů'}
+                    hint="Max. 100 souborů, jeden soubor max. 10 MB, celkem max. 20 MB."
                     onFiles={uploadFiles}
                 />
             </div>
