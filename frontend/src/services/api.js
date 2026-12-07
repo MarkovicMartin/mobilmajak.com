@@ -383,14 +383,24 @@ export const shiftsAPI = {
         const response = await api.post('/shifts/vyjezdy/notifikace/mark-read/', { ids });
         return response.data;
     },
-    listServisZauceniKapacity: async (mesic) => {
-        const response = await api.get('/shifts/servis-zauceni/kapacity/', { params: { mesic } });
+    listServisZauceniKapacity: async (mesic, prodejnaId) => {
+        const params = { mesic };
+        if (prodejnaId != null && prodejnaId !== '') params.prodejna_id = prodejnaId;
+        const response = await api.get('/shifts/servis-zauceni/kapacity/', { params });
         return response.data;
     },
     createServisZauceniKapacita: async (payload) => {
         const body = Array.isArray(payload?.datumy)
-            ? { datumy: payload.datumy, kapacita: payload.kapacita || 1 }
-            : { datum: payload.datum || payload, kapacita: payload.kapacita || 1 };
+            ? {
+                datumy: payload.datumy,
+                kapacita: payload.kapacita || 1,
+                prodejna_id: payload.prodejna_id,
+            }
+            : {
+                datum: payload.datum || payload,
+                kapacita: payload.kapacita || 1,
+                prodejna_id: payload.prodejna_id,
+            };
         const response = await api.post('/shifts/servis-zauceni/kapacity/', body);
         return response.data;
     },

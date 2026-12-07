@@ -130,6 +130,16 @@
     border-top: 1px solid #dbeafe;
 }
 
+.vyjezd-kapacita__store {
+    margin-top: 10px;
+    max-width: 360px;
+}
+
+.vyjezd-kapacita__trainer {
+    margin: 10px 0 0;
+    font-size: 14px;
+}
+
 .vyjezd-kapacita__calendar {
     margin: 10px 0;
 }

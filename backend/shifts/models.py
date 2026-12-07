@@ -410,7 +410,7 @@ class VyjezdNavrh(models.Model):
     TYP_SERVIS_ZAUCENI = 'servis_zauceni'
     TYP_CHOICES = [
         (TYP_PRODEJNA, 'Výjezd na prodejnu'),
-        (TYP_SERVIS_ZAUCENI, 'Zaučování servis Globus'),
+        (TYP_SERVIS_ZAUCENI, 'Zaučování servis'),
     ]
 
     user = models.ForeignKey(WebUser, on_delete=models.CASCADE, related_name='vyjezd_navrhy')
@@ -457,7 +457,7 @@ class VyjezdNavrh(models.Model):
 
 
 class ServisZauceniKapacita(models.Model):
-    """Volný den zaučování na servisu Globus – zakládá vedoucí Globus / admin."""
+    """Volný den zaučování servisu (Globus / Zlín) – zakládá vedoucí prodejny / admin."""
 
     datum = models.DateField()
     prodejna = models.ForeignKey(

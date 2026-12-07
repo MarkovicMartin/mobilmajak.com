@@ -1,4 +1,4 @@
-"""Volné termíny zaučování na servisu Globus – kapacita a blokace."""
+"""Volné termíny zaučování servisu – Globus (Gabriel) a Zlín (Kováčik)."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ from django.db.models import Count, Q
 
 from shifts.models import ServisZauceniKapacita, VyjezdNavrh
 from shifts.vyjezd import (
-    VyjezdChyba,
     first_day,
     je_prodejce_vyjezdu,
     mesic_nazev,
@@ -21,37 +20,80 @@ from shifts.vyjezd import (
     _stores_by_key,
 )
 from stores.models import Prodejna
+from users.models import WebUser
 
 SERVIS_UROVNE_ZAUCENI = frozenset({'zadna', 'zauceni'})
+# pool_key → kdo zaučuje (username). Vedoucí prodejny to spravuje.
+ZAUCENI_PRODEJNY = {
+    'globus': 'gabriel',
+    'zlin': 'kovacik',
+}
 
 
 class ServisZauceniChyba(Exception):
     pass
 
 
-def globus_store() -> Prodejna | None:
-    return _stores_by_key().get('globus')
+def zauceni_stores() -> dict[str, Prodejna]:
+    by_key = _stores_by_key()
+    return {key: by_key[key] for key in ZAUCENI_PRODEJNY if key in by_key}
 
 
-def je_globus_store(store) -> bool:
-    return pool_key_for_store(store) == 'globus'
+def je_zauceni_store(store) -> bool:
+    return pool_key_for_store(store) in ZAUCENI_PRODEJNY
 
 
-def can_manage_kapacitu(user) -> bool:
+def store_key_of(store) -> str | None:
+    return pool_key_for_store(store)
+
+
+def managed_stores_for(user) -> list[Prodejna]:
+    stores = list(zauceni_stores().values())
     if getattr(user, 'role', None) == 'ADMIN':
-        return True
+        return stores
     if getattr(user, 'role', None) != 'VEDOUCI':
+        return []
+    return [s for s in stores if s.vedouci_user_id == user.id]
+
+
+def can_manage_kapacitu(user, store: Prodejna | None = None) -> bool:
+    managed = managed_stores_for(user)
+    if not managed:
         return False
-    store = globus_store()
-    if not store:
-        return False
-    return store.vedouci_user_id == user.id
+    if store is None:
+        return True
+    return any(s.id == store.id for s in managed)
 
 
 def muze_blokovat_zauceni(user) -> bool:
     if not je_prodejce_vyjezdu(user):
         return False
     return getattr(user, 'servis_uroven', 'zadna') in SERVIS_UROVNE_ZAUCENI
+
+
+def _zaucovatel_for_store(store) -> WebUser | None:
+    key = store_key_of(store)
+    username = ZAUCENI_PRODEJNY.get(key or '')
+    if username:
+        user = WebUser.objects.filter(
+            uzivatelske_jmeno__iexact=username,
+            aktivni=True,
+        ).first()
+        if user:
+            return user
+    if store.vedouci_user_id:
+        return WebUser.objects.filter(pk=store.vedouci_user_id, aktivni=True).first()
+    return None
+
+
+def _zaucovatel_payload(store) -> dict:
+    user = _zaucovatel_for_store(store)
+    if not user:
+        return {'zaucovatel_id': None, 'zaucovatel_jmeno': ''}
+    return {
+        'zaucovatel_id': user.id,
+        'zaucovatel_jmeno': _jmeno(user),
+    }
 
 
 def _obsazeno_qs(kapacita: ServisZauceniKapacita):
@@ -89,50 +131,96 @@ def _serialize_kapacita(row: ServisZauceniKapacita, *, with_bookings: bool = Tru
         ]
     else:
         occupied = obsazeno_pocet(row)
-    return {
+    payload = {
         'id': row.id,
         'datum': row.datum.isoformat(),
         'prodejna_id': row.prodejna_id,
         'prodejna_nazev': row.prodejna.nazev,
+        'prodejna_key': store_key_of(row.prodejna) or '',
         'kapacita': row.kapacita,
         'obsazeno': occupied,
         'volno': max(0, row.kapacita - occupied),
         'aktivni': row.aktivni,
         'prihlasky': bookings,
+        'vytvoril_id': row.vytvoril_id,
+        'vytvoril_jmeno': _jmeno(row.vytvoril) if row.vytvoril_id else '',
     }
+    payload.update(_zaucovatel_payload(row.prodejna))
+    return payload
 
 
-def seznam_kapacit(*, od: date | None = None, mesic: date | None = None) -> dict:
-    store = globus_store()
-    if not store:
-        return {'polozky': [], 'muze_spravovat': False}
+def resolve_store(prodejna_id=None, *, user=None) -> Prodejna:
+    stores = zauceni_stores()
+    if not stores:
+        raise ServisZauceniChyba('Žádná prodejna pro zaučování není v systému.')
+    if prodejna_id is not None:
+        try:
+            pid = int(prodejna_id)
+        except (TypeError, ValueError) as exc:
+            raise ServisZauceniChyba('Neplatná prodejna.') from exc
+        for store in stores.values():
+            if store.id == pid:
+                if user is not None and not can_manage_kapacitu(user, store):
+                    raise ServisZauceniChyba('Tuto prodejnu spravovat nemůžeš.')
+                return store
+        raise ServisZauceniChyba('Prodejna není určená pro zaučování servisu.')
+    managed = managed_stores_for(user) if user is not None else list(stores.values())
+    if len(managed) == 1:
+        return managed[0]
+    if 'globus' in stores and (user is None or can_manage_kapacitu(user, stores['globus'])):
+        return stores['globus']
+    if managed:
+        return managed[0]
+    raise ServisZauceniChyba('Vyber prodejnu.')
+
+
+def seznam_kapacit(*, od: date | None = None, mesic: date | None = None,
+                   prodejna_id=None, user=None) -> dict:
+    managed = managed_stores_for(user) if user is not None else list(zauceni_stores().values())
+    if not managed:
+        return {'polozky': [], 'muze_spravovat': False, 'prodejny': []}
+    store = resolve_store(prodejna_id, user=user) if (prodejna_id or len(managed) == 1) else None
+    if store is None and prodejna_id:
+        store = resolve_store(prodejna_id, user=user)
+    if store is None:
+        # Admin s více prodejnami bez filtru – Globus jako výchozí.
+        store = resolve_store(None, user=user)
     qs = ServisZauceniKapacita.objects.filter(
         prodejna=store,
         aktivni=True,
-    ).select_related('prodejna').order_by('datum')
+    ).select_related('prodejna', 'vytvoril').order_by('datum')
     if mesic is not None:
         qs = qs.filter(datum__year=mesic.year, datum__month=mesic.month)
     elif od is not None:
         qs = qs.filter(datum__gte=od)
+    prodejny = []
+    for s in managed:
+        item = {
+            'id': s.id,
+            'nazev': s.nazev,
+            'key': store_key_of(s) or '',
+        }
+        item.update(_zaucovatel_payload(s))
+        prodejny.append(item)
     return {
         'polozky': [_serialize_kapacita(row) for row in qs],
         'prodejna_id': store.id,
         'prodejna_nazev': store.nazev,
+        'prodejny': prodejny,
+        **_zaucovatel_payload(store),
     }
 
 
-def zaloz_kapacitu(user, datum: date, kapacita: int = 1) -> ServisZauceniKapacita:
-    if not can_manage_kapacitu(user):
-        raise ServisZauceniChyba('Kapacitu zakládá admin nebo vedoucí Globus.')
-    store = globus_store()
-    if not store:
-        raise ServisZauceniChyba('Prodejna Globus není v systému.')
+def zaloz_kapacitu(user, datum: date, kapacita: int = 1, *, prodejna_id=None) -> ServisZauceniKapacita:
+    store = resolve_store(prodejna_id, user=user)
+    if not can_manage_kapacitu(user, store):
+        raise ServisZauceniChyba('Kapacitu zakládá admin nebo vedoucí prodejny.')
     if kapacita < 1:
         raise ServisZauceniChyba('Kapacita musí být aspoň 1.')
     if datum < date.today():
         raise ServisZauceniChyba('Nelze založit kapacitu v minulosti.')
     if not store_open_on(store, datum):
-        raise ServisZauceniChyba('Globus má ten den zavřeno.')
+        raise ServisZauceniChyba(f'{store.nazev} má ten den zavřeno.')
     existing = ServisZauceniKapacita.objects.filter(prodejna=store, datum=datum).first()
     if existing:
         if existing.aktivni:
@@ -151,24 +239,23 @@ def zaloz_kapacitu(user, datum: date, kapacita: int = 1) -> ServisZauceniKapacit
     )
 
 
-def zaloz_kapacity(user, dates: list[date], kapacita: int = 1) -> dict:
+def zaloz_kapacity(user, dates: list[date], kapacita: int = 1, *, prodejna_id=None) -> dict:
     """Vícenásobné založení. Už aktivní dny přeskočí."""
     if not dates:
         raise ServisZauceniChyba('Vyber aspoň jeden den.')
+    store = resolve_store(prodejna_id, user=user)
     created = []
     skipped = []
     chyby = []
     for day in sorted(set(dates)):
         try:
-            store = globus_store()
-            if store:
-                existing = ServisZauceniKapacita.objects.filter(
-                    prodejna=store, datum=day, aktivni=True,
-                ).first()
-                if existing:
-                    skipped.append(day.isoformat())
-                    continue
-            created.append(zaloz_kapacitu(user, day, kapacita=kapacita))
+            existing = ServisZauceniKapacita.objects.filter(
+                prodejna=store, datum=day, aktivni=True,
+            ).first()
+            if existing:
+                skipped.append(day.isoformat())
+                continue
+            created.append(zaloz_kapacitu(user, day, kapacita=kapacita, prodejna_id=store.id))
         except ServisZauceniChyba as exc:
             chyby.append({'datum': day.isoformat(), 'error': str(exc)})
     return {
@@ -176,21 +263,21 @@ def zaloz_kapacity(user, dates: list[date], kapacita: int = 1) -> dict:
         'preskoceno': len(skipped),
         'ids': [row.id for row in created],
         'chyby': chyby,
+        'prodejna_id': store.id,
     }
 
 
 def zrus_kapacitu(user, kapacita_id: int) -> None:
-    if not can_manage_kapacitu(user):
-        raise ServisZauceniChyba('Kapacitu ruší admin nebo vedoucí Globus.')
     try:
         row = ServisZauceniKapacita.objects.select_related('prodejna').get(pk=kapacita_id)
     except ServisZauceniKapacita.DoesNotExist as exc:
         raise ServisZauceniChyba('Kapacita nenalezena.') from exc
-    if not je_globus_store(row.prodejna):
-        raise ServisZauceniChyba('Kapacita musí být na Globusu.')
+    if not can_manage_kapacitu(user, row.prodejna):
+        raise ServisZauceniChyba('Kapacitu ruší admin nebo vedoucí prodejny.')
+    if not je_zauceni_store(row.prodejna):
+        raise ServisZauceniChyba('Prodejna není určená pro zaučování.')
     if _obsazeno_qs(row).filter(stav=VyjezdNavrh.STAV_POTVRZENO).exists():
         raise ServisZauceniChyba('Den má potvrzenou směnu – nelze smazat, jen zrušit volné.')
-    # Zruš nepotvrzené blokace a deaktivuj slot.
     with transaction.atomic():
         open_navrhy = list(_obsazeno_qs(row).filter(stav=VyjezdNavrh.STAV_NAVRH))
         if open_navrhy:
@@ -206,13 +293,13 @@ def zrus_kapacitu(user, kapacita_id: int) -> None:
 def seznam_volnych(user) -> dict:
     if not muze_blokovat_zauceni(user):
         return {'polozky': [], 'muze_blokovat': False}
-    store = globus_store()
-    if not store:
+    stores = list(zauceni_stores().values())
+    if not stores:
         return {'polozky': [], 'muze_blokovat': True}
     today = date.today()
     qs = (
         ServisZauceniKapacita.objects.filter(
-            prodejna=store,
+            prodejna__in=stores,
             aktivni=True,
             datum__gte=today,
         )
@@ -226,7 +313,7 @@ def seznam_volnych(user) -> dict:
             )
         )
         .select_related('prodejna')
-        .order_by('datum')
+        .order_by('datum', 'prodejna_id')
     )
     moje = {
         n.kapacita_id: n
@@ -244,9 +331,10 @@ def seznam_volnych(user) -> dict:
         mine = moje.get(row.id)
         if free <= 0 and not mine:
             continue
-        polozky.append({
+        item = {
             'id': row.id,
             'datum': row.datum.isoformat(),
+            'prodejna_id': row.prodejna_id,
             'prodejna_nazev': row.prodejna.nazev,
             'kapacita': row.kapacita,
             'obsazeno': occupied,
@@ -255,7 +343,9 @@ def seznam_volnych(user) -> dict:
             'moje_stav': mine.stav if mine else None,
             'mesic': f'{row.datum.year:04d}-{row.datum.month:02d}',
             'mesic_nazev': mesic_nazev(row.datum.year, row.datum.month),
-        })
+        }
+        item.update(_zaucovatel_payload(row.prodejna))
+        polozky.append(item)
     return {'polozky': polozky, 'muze_blokovat': True}
 
 
@@ -269,12 +359,12 @@ def zablokovat(user, kapacita_id: int) -> VyjezdNavrh:
         )
     except ServisZauceniKapacita.DoesNotExist as exc:
         raise ServisZauceniChyba('Termín nenalezen.') from exc
-    if not je_globus_store(slot.prodejna):
-        raise ServisZauceniChyba('Termín musí být na Globusu.')
+    if not je_zauceni_store(slot.prodejna):
+        raise ServisZauceniChyba('Termín musí být na Globusu nebo Zlíně.')
     if slot.datum < date.today():
         raise ServisZauceniChyba('Termín už prošel.')
     if not store_open_on(slot.prodejna, slot.datum):
-        raise ServisZauceniChyba('Globus má ten den zavřeno.')
+        raise ServisZauceniChyba(f'{slot.prodejna.nazev} má ten den zavřeno.')
 
     mesic_den = first_day(slot.datum.year, slot.datum.month)
     quota = pocet_vyjezdu(slot.datum.year, slot.datum.month)
@@ -311,7 +401,6 @@ def zablokovat(user, kapacita_id: int) -> VyjezdNavrh:
                     'Měsíční kvóta výjezdů je plná potvrzenými směnami. '
                     'Zruš nejdřív potvrzený výjezd u vedoucího.'
                 )
-            # Uvolní jeden nepotvrzený klasický výjezd (nejpozdější).
             victim = classic[-1]
             victim.stav = VyjezdNavrh.STAV_ZRUSENO
             victim.save(update_fields=['stav', 'upraveno'])

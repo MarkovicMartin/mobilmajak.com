@@ -1,4 +1,4 @@
-"""API kapacit a blokací zaučování servis Globus."""
+"""API kapacit a blokací zaučování servisu (Globus / Zlín)."""
 
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
@@ -35,8 +35,10 @@ def _parse_mesic(raw):
 def kapacity(request):
     if request.method == 'GET':
         if not can_manage_kapacitu(request.user):
-            return Response({'error': 'Kapacity spravuje admin nebo vedoucí Globus.'},
-                            status=status.HTTP_403_FORBIDDEN)
+            return Response(
+                {'error': 'Kapacity spravuje admin nebo vedoucí Globus / Zlín.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         mesic = _parse_mesic(request.GET.get('mesic'))
         od = None
         if not mesic and request.GET.get('od'):
@@ -44,39 +46,62 @@ def kapacity(request):
                 od = parse_datum(request.GET.get('od'))
             except ServisZauceniChyba as exc:
                 return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
-        payload = seznam_kapacit(mesic=mesic, od=od)
+        try:
+            payload = seznam_kapacit(
+                mesic=mesic,
+                od=od,
+                prodejna_id=request.GET.get('prodejna_id'),
+                user=request.user,
+            )
+        except ServisZauceniChyba as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         payload['muze_spravovat'] = True
         return Response(payload)
 
     if not can_manage_kapacitu(request.user):
-        return Response({'error': 'Kapacitu zakládá admin nebo vedoucí Globus.'},
-                        status=status.HTTP_403_FORBIDDEN)
+        return Response(
+            {'error': 'Kapacitu zakládá admin nebo vedoucí Globus / Zlín.'},
+            status=status.HTTP_403_FORBIDDEN,
+        )
     try:
         kapacita = int(request.data.get('kapacita') or 1)
     except (TypeError, ValueError):
         return Response({'error': 'Neplatná kapacita.'}, status=status.HTTP_400_BAD_REQUEST)
 
+    prodejna_id = request.data.get('prodejna_id')
     raw_dates = request.data.get('datumy')
     if raw_dates is not None:
         if not isinstance(raw_dates, (list, tuple)) or not raw_dates:
             return Response({'error': 'Vyber aspoň jeden den.'}, status=status.HTTP_400_BAD_REQUEST)
         try:
             dates = [parse_datum(item) for item in raw_dates]
-            result = zaloz_kapacity(request.user, dates, kapacita=kapacita)
+            result = zaloz_kapacity(
+                request.user, dates, kapacita=kapacita, prodejna_id=prodejna_id,
+            )
         except ServisZauceniChyba as exc:
             return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         ref = dates[0]
-        payload = seznam_kapacit(mesic=first_day(ref.year, ref.month))
+        payload = seznam_kapacit(
+            mesic=first_day(ref.year, ref.month),
+            prodejna_id=result.get('prodejna_id') or prodejna_id,
+            user=request.user,
+        )
         payload['muze_spravovat'] = True
         payload.update(result)
         return Response(payload, status=status.HTTP_201_CREATED)
 
     try:
         datum = parse_datum(request.data.get('datum'))
-        row = zaloz_kapacitu(request.user, datum, kapacita=kapacita)
+        row = zaloz_kapacitu(
+            request.user, datum, kapacita=kapacita, prodejna_id=prodejna_id,
+        )
     except ServisZauceniChyba as exc:
         return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
-    payload = seznam_kapacit(mesic=first_day(row.datum.year, row.datum.month))
+    payload = seznam_kapacit(
+        mesic=first_day(row.datum.year, row.datum.month),
+        prodejna_id=row.prodejna_id,
+        user=request.user,
+    )
     payload['muze_spravovat'] = True
     payload['vytvoreno_id'] = row.id
     payload['vytvoreno'] = 1

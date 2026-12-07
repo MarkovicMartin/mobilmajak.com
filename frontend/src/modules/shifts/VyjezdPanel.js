@@ -12,9 +12,11 @@ const isSaturday = (iso) => {
 };
 
 const isSenimo = (store) => (store?.nazev || '').trim() === 'Senimo';
-const isGlobus = (store) => {
+const isZauceniStore = (store) => {
     const name = (store?.nazev || '').trim().toLowerCase();
-    return name === 'globus' || name.startsWith('globus ');
+    return name === 'globus' || name.startsWith('globus ')
+        || name === 'zlín' || name === 'zlin'
+        || name.startsWith('zlín') || name.startsWith('zlin');
 };
 
 const todayIso = () => format(new Date(), 'yyyy-MM-dd');
@@ -26,6 +28,9 @@ function VyjezdPanel({ month, stores, user }) {
     const [error, setError] = useState('');
     const [info, setInfo] = useState('');
     const [kapacity, setKapacity] = useState([]);
+    const [kapacitaProdejny, setKapacitaProdejny] = useState([]);
+    const [kapacitaProdejnaId, setKapacitaProdejnaId] = useState('');
+    const [zaucovatelJmeno, setZaucovatelJmeno] = useState('');
     const [canManageKapacitu, setCanManageKapacitu] = useState(false);
     const [selectedDates, setSelectedDates] = useState(() => new Set());
 
@@ -33,7 +38,7 @@ function VyjezdPanel({ month, stores, user }) {
         if (user?.role === 'ADMIN') return true;
         if (user?.role !== 'VEDOUCI') return false;
         return stores.some(
-            (store) => isGlobus(store) && Number(store.vedouci_user_id) === Number(user.id),
+            (store) => isZauceniStore(store) && Number(store.vedouci_user_id) === Number(user.id),
         );
     }, [user, stores]);
 
@@ -51,18 +56,25 @@ function VyjezdPanel({ month, stores, user }) {
         }
     }, [month]);
 
-    const loadKapacity = useCallback(async () => {
+    const loadKapacity = useCallback(async (prodejnaId) => {
         if (!canManageKapacituLocal) {
             setKapacity([]);
+            setKapacitaProdejny([]);
             setCanManageKapacitu(false);
             return;
         }
         try {
-            const payload = await shiftsAPI.listServisZauceniKapacity(month);
+            const payload = await shiftsAPI.listServisZauceniKapacity(month, prodejnaId || undefined);
             setKapacity(payload.polozky || []);
+            setKapacitaProdejny(payload.prodejny || []);
             setCanManageKapacitu(Boolean(payload.muze_spravovat));
+            setZaucovatelJmeno(payload.zaucovatel_jmeno || '');
+            if (payload.prodejna_id != null) {
+                setKapacitaProdejnaId(String(payload.prodejna_id));
+            }
         } catch {
             setKapacity([]);
+            setKapacitaProdejny([]);
             setCanManageKapacitu(false);
         }
     }, [month, canManageKapacituLocal]);
@@ -72,12 +84,12 @@ function VyjezdPanel({ month, stores, user }) {
     }, [load]);
 
     useEffect(() => {
-        loadKapacity();
+        loadKapacity(kapacitaProdejnaId);
     }, [loadKapacity]);
 
     useEffect(() => {
         setSelectedDates(new Set());
-    }, [month]);
+    }, [month, kapacitaProdejnaId]);
 
     const existujiciDny = useMemo(
         () => new Set(kapacity.map((row) => row.datum)),
@@ -165,8 +177,12 @@ function VyjezdPanel({ month, stores, user }) {
             const payload = await shiftsAPI.createServisZauceniKapacita({
                 datumy: noveDny,
                 kapacita: 1,
+                prodejna_id: kapacitaProdejnaId ? Number(kapacitaProdejnaId) : undefined,
             });
             setKapacity(payload.polozky || []);
+            setKapacitaProdejny(payload.prodejny || kapacitaProdejny);
+            setZaucovatelJmeno(payload.zaucovatel_jmeno || zaucovatelJmeno);
+            if (payload.prodejna_id != null) setKapacitaProdejnaId(String(payload.prodejna_id));
             setSelectedDates(new Set());
             const created = payload.vytvoreno || 0;
             const skipped = payload.preskoceno || 0;
@@ -195,13 +211,19 @@ function VyjezdPanel({ month, stores, user }) {
         setInfo('');
         try {
             await shiftsAPI.deleteServisZauceniKapacita(id);
-            await loadKapacity();
+            await loadKapacity(kapacitaProdejnaId);
             setInfo('Kapacita zrušena.');
         } catch (err) {
             setError(err?.response?.data?.error || 'Kapacitu se nepodařilo zrušit.');
         } finally {
             setBusy(false);
         }
+    };
+
+    const zmenKapacitaProdejnu = async (value) => {
+        setKapacitaProdejnaId(value);
+        setSelectedDates(new Set());
+        await loadKapacity(value);
     };
 
     if (loading) {
@@ -221,14 +243,34 @@ function VyjezdPanel({ month, stores, user }) {
             {canManageKapacitu && (
                 <details className="vyjezd-card vyjezd-card--kapacita">
                     <summary className="vyjezd-kapacita__summary">
-                        <strong>Kapacita zaučování servis Globus</strong>
+                        <strong>Kapacita zaučování servis</strong>
                         <span>
+                            {zaucovatelJmeno ? `zaučuje ${zaucovatelJmeno} · ` : ''}
                             {kapacity.length
-                                ? `${kapacity.length} ${kapacity.length === 1 ? 'den' : kapacity.length < 5 ? 'dny' : 'dní'} v měsíci`
+                                ? `${kapacity.length} ${kapacity.length === 1 ? 'den' : kapacity.length < 5 ? 'dny' : 'dní'}`
                                 : 'založit volné dny'}
                         </span>
                     </summary>
                     <div className="vyjezd-kapacita__body">
+                        {kapacitaProdejny.length > 1 && (
+                            <div className="vyjezd-kapacita__store">
+                                <Select
+                                    options={kapacitaProdejny.map((s) => ({
+                                        value: String(s.id),
+                                        label: `${s.nazev}${s.zaucovatel_jmeno ? ` · ${s.zaucovatel_jmeno}` : ''}`,
+                                    }))}
+                                    value={kapacitaProdejnaId}
+                                    disabled={busy}
+                                    aria-label="Prodejna zaučování"
+                                    onChange={(value) => zmenKapacitaProdejnu(value)}
+                                />
+                            </div>
+                        )}
+                        {zaucovatelJmeno && (
+                            <p className="vyjezd-kapacita__trainer">
+                                Zaučuje: <strong>{zaucovatelJmeno}</strong>
+                            </p>
+                        )}
                         <div className="vyjezd-kapacita__calendar">
                             <div className="vyjezd-kapacita__toolbar">
                                 <span>Vybráno nových: {noveDny.length}</span>
@@ -271,6 +313,7 @@ function VyjezdPanel({ month, stores, user }) {
                                     <span className="vyjezd-kapacita__datum">{row.datum}</span>
                                     <span>
                                         {row.obsazeno}/{row.kapacita}
+                                        {row.zaucovatel_jmeno ? ` · zaučuje ${row.zaucovatel_jmeno}` : ''}
                                         {row.prihlasky?.length
                                             ? ` · ${row.prihlasky.map((p) => p.jmeno).join(', ')}`
                                             : ' · volno'}
@@ -328,7 +371,9 @@ function VyjezdPanel({ month, stores, user }) {
                                     }}
                                 />
                                 {jeServis ? (
-                                    <span className="vyjezd-row__servis">Servis Globus</span>
+                                    <span className="vyjezd-row__servis">
+                                        Servis · {row.prodejna_nazev || 'zaučování'}
+                                    </span>
                                 ) : (
                                     <Select
                                         options={options}

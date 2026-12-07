@@ -34,6 +34,7 @@ class ServisZauceniTests(TestCase):
             ('Přerov', 'PR'),
             ('Globus', 'GL'),
             ('Senimo', 'SE'),
+            ('Zlín - Čepkov', 'ZL'),
         ):
             store = Prodejna.objects.create(
                 nazev=nazev,
@@ -41,13 +42,23 @@ class ServisZauceniTests(TestCase):
                 aktivni=True,
                 oteviraci_doba=_hours(),
             )
-            self.stores[store_key(nazev)] = store
+            self.stores[store_key(nazev) if nazev != 'Zlín - Čepkov' else 'zlin'] = store
+        # pool_key for Zlín - Čepkov should be zlin
+        self.stores['zlin'] = next(s for s in Prodejna.objects.all() if 'Zlín' in s.nazev or 'zlin' in store_key(s.nazev))
         self.globus_store = self.stores['globus']
+        self.zlin_store = self.stores['zlin']
         self.vedouci = self._user(
-            92001, 'sz.ved', 'Vedoucí', 'Globus', self.globus_store, role='VEDOUCI',
+            92001, 'gabriel', 'Gabriel', 'Šimon', self.globus_store, role='VEDOUCI',
+            servis_uroven='plny',
         )
         self.globus_store.vedouci_user_id = self.vedouci.id
         self.globus_store.save(update_fields=['vedouci_user_id'])
+        self.kovacik = self._user(
+            92007, 'Kovacik', 'Kováčik', 'Lukáš', self.zlin_store, role='VEDOUCI',
+            servis_uroven='plny',
+        )
+        self.zlin_store.vedouci_user_id = self.kovacik.id
+        self.zlin_store.save(update_fields=['vedouci_user_id'])
         self.admin = self._user(92002, 'sz.admin', 'Admin', 'Ada', None, role='ADMIN')
         self.jiny_vedouci = self._user(
             92003, 'sz.ved2', 'Vedoucí', 'Vsetín', self.stores['vsetin'], role='VEDOUCI',
@@ -94,6 +105,25 @@ class ServisZauceniTests(TestCase):
         by = by or self.vedouci
         with self._freeze_today():
             return zaloz_kapacitu(by, day, kapacita=kapacita)
+
+    def test_zaucovatel_gabriel_a_kovacik(self):
+        self.client.force_authenticate(user=self.vedouci)
+        with self._freeze_today():
+            res = self.client.get('/api/shifts/servis-zauceni/kapacity/', {'mesic': '2026-11'})
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertIn('Gabriel', res.data.get('zaucovatel_jmeno', ''))
+
+        with self._freeze_today():
+            slot = zaloz_kapacitu(
+                self.kovacik, self.slot_day, prodejna_id=self.zlin_store.id,
+            )
+        self.client.force_authenticate(user=self.zauceni)
+        with self._freeze_today():
+            volne = self.client.get('/api/shifts/servis-zauceni/volne/')
+        self.assertEqual(volne.status_code, 200)
+        row = next(r for r in volne.data['polozky'] if r['id'] == slot.id)
+        self.assertIn('Kováčik', row['zaucovatel_jmeno'])
+        self.assertIn('Zlín', row['prodejna_nazev'])
 
     def test_bulk_kapacity_vytvori_vic_dnu(self):
         self.client.force_authenticate(user=self.vedouci)

@@ -550,7 +550,7 @@ function ShiftCalendar({
             ))}
             {muzeBlokovatServis && servisVolne.length > 0 && (
                 <div className="servis-zauceni-banner">
-                    <strong>Volné termíny zaučování servis Globus</strong>
+                    <strong>Volné termíny zaučování servis</strong>
                     <p>Zablokováním nahradíš jeden klasický výjezd v daném měsíci.</p>
                     {servisError && <div className="servis-zauceni-banner__error">{servisError}</div>}
                     <ul className="servis-zauceni-banner__list">
@@ -558,6 +558,8 @@ function ShiftCalendar({
                             <li key={row.id}>
                                 <span>
                                     {row.datum}
+                                    {row.prodejna_nazev ? ` · ${row.prodejna_nazev}` : ''}
+                                    {row.zaucovatel_jmeno ? ` · zaučuje ${row.zaucovatel_jmeno}` : ''}
                                     {row.moje_navrh_id
                                         ? row.moje_stav === 'potvrzeno'
                                             ? ' · tvoje směna'
@@ -755,7 +757,7 @@ function ShiftCalendar({
                                     {denVyjezdy.map((navrh) => {
                                         const jeServis = navrh.typ === 'servis_zauceni';
                                         const cilLabel = jeServis
-                                            ? 'Servis Globus'
+                                            ? `Servis · ${navrh.prodejna_nazev || navrh.prodejna || 'zaučování'}`
                                             : (navrh.prodejna || navrh.prodejna_nazev);
                                         return (
                                         <div

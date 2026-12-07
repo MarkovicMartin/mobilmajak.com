@@ -702,7 +702,7 @@ def potvrdit_navrh(navrh: VyjezdNavrh) -> Smena:
             pozice_smeny=pozice,
             brigadnik_rezim='prodejce',
             poznamka=(
-                'Výjezd – zaučování servis Globus'
+                f'Výjezd – zaučování servis {store.nazev}'
                 if je_servis
                 else 'Výjezd na jinou prodejnu'
             ),
