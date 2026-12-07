@@ -1,22 +1,22 @@
-"""Ruční hodiny a fixní výplata pro průměr dovolené – DB s fallbackem na JSON."""
-import json
-from functools import lru_cache
+"""Ruční hodiny a fixní výplata pro průměr dovolené – jen DB (admin UI).
+
+Starý JSON `data/prumer_mzdy_override.json` (import z Excelů) je smazaný a nepoužívá se.
+Bez DB řádku = průměr jen z živých směn / výplat za 3 předchozí měsíce.
+"""
 from pathlib import Path
 
+# Historická cesta – soubor už neexistuje; jen pro staré import příkazy.
 DATA_PATH = Path(__file__).resolve().parent / 'data' / 'prumer_mzdy_override.json'
 
 
 def clear_prumer_mzdy_override_cache():
-    load_prumer_mzdy_overrides.cache_clear()
+    """Kompatibilita – JSON cache už není."""
+    return None
 
 
-@lru_cache(maxsize=1)
 def load_prumer_mzdy_overrides():
-    if not DATA_PATH.is_file():
-        return {}
-    with DATA_PATH.open(encoding='utf-8') as f:
-        payload = json.load(f)
-    return payload.get('uzivatele') or {}
+    """Deprecated: vždy prázdné (JSON override odstraněn)."""
+    return {}
 
 
 def _override_rows_from_db(user_id):
@@ -38,32 +38,11 @@ def _override_rows_from_db(user_id):
     return out
 
 
-def _override_rows_from_json(user):
-    overrides = load_prumer_mzdy_overrides()
-    if not overrides:
-        return None
-    prijmeni = (getattr(user, 'prijmeni', '') or '').strip().lower()
-    aliases = {prijmeni}
-    if prijmeni in ('smčková', 'smckova'):
-        aliases.add('smrčková')
-    if prijmeni in ('smrčková', 'smrckova'):
-        aliases.add('smčková')
-    for key in aliases:
-        row = overrides.get(key)
-        if row:
-            mesice = row.get('mesice')
-            return mesice if mesice else None
-    return None
-
-
 def prumer_override_for_user(user):
-    """Vrátí seznam měsíců pro uživatele nebo None."""
+    """Vrátí seznam měsíců z DB pro uživatele, jinak None (= jen živá data)."""
     if not user:
         return None
-    db_rows = _override_rows_from_db(user.id)
-    if db_rows is not None:
-        return db_rows
-    return _override_rows_from_json(user)
+    return _override_rows_from_db(user.id)
 
 
 def serialize_prumer_override(row):

@@ -24,7 +24,10 @@ class Command(BaseCommand):
 
         overrides = load_prumer_mzdy_overrides()
         if not overrides:
-            self.stderr.write('Chybí shifts/data/prumer_mzdy_override.json')
+            self.stderr.write(
+                'JSON override průměru je zrušený (prumer_mzdy_override.json smazán). '
+                'Průměr jde z živých směn; ruční řádky jen v DB admin UI.'
+            )
             return
 
         qs = WebUser.objects.filter(aktivni=True, role__in=('PRODEJCE', 'VEDOUCI')).order_by('prijmeni')

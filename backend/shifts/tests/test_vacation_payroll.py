@@ -624,12 +624,18 @@ class PayrollComputationTests(TestCase):
         )
         self.assertEqual(row['dovolena_body'], expected_body)
 
-    def test_build_payroll_row_pouziva_excel_override_prumeru(self):
+    def test_build_payroll_row_pouziva_db_override_prumeru(self):
+        from shifts.models import PrumerMzdyMesicOverride
+
         user = WebUser.objects.create(
             id=9027, uzivatelske_jmeno='test_kolar', jmeno='Adam', prijmeni='Kolarčík',
             heslo='x', role='PRODEJCE', aktivni=True, prodejna_id=self.prodejna.id,
             mzda_zaklad=Decimal('14000'),
         )
+        for mesic, hodiny in ((3, 100.0), (4, 110.0), (5, 120.0)):
+            PrumerMzdyMesicOverride.objects.create(
+                user=user, rok=2026, mesic=mesic, odpracovano_h=hodiny,
+            )
         override = prumer_override_for_user(user)
         self.assertIsNotNone(override)
         self.assertEqual(len(override), 3)
@@ -644,7 +650,7 @@ class PayrollComputationTests(TestCase):
             prumer_cache={},
         )
         detail = row['prumer_dovolena_detail']
-        self.assertEqual(detail['zdroj'], 'override_excel')
+        self.assertEqual(detail['zdroj'], 'override_excel')  # legacy label = ruční override
         self.assertEqual(
             [(m['rok'], m['mesic']) for m in detail['mesice']],
             [(2026, 3), (2026, 4), (2026, 5)],
@@ -656,12 +662,18 @@ class PayrollComputationTests(TestCase):
         self.assertNotEqual(detail['zdroj'], detail_bez_override['zdroj'])
 
     def test_override_mimo_okno_se_nezobrazi(self):
-        """Import březen–květen nesmí zůstat ve výplatě za září."""
+        """Ruční override březen–květen nesmí zůstat ve výplatě za září."""
+        from shifts.models import PrumerMzdyMesicOverride
+
         user = WebUser.objects.create(
             id=9033, uzivatelske_jmeno='test_kolar_zari', jmeno='Adam', prijmeni='Kolarčík',
             heslo='x', role='PRODEJCE', aktivni=True, prodejna_id=self.prodejna.id,
             mzda_zaklad=Decimal('14000'),
         )
+        for mesic, hodiny in ((3, 100.0), (4, 110.0), (5, 120.0)):
+            PrumerMzdyMesicOverride.objects.create(
+                user=user, rok=2026, mesic=mesic, odpracovano_h=hodiny,
+            )
         override = prumer_override_for_user(user)
         detail = prumer_dovolena_hodinove_detail(
             user, 2026, 9,
