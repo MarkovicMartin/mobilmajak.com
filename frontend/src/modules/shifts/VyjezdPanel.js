@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { format } from 'date-fns';
 import { shiftsAPI } from '../../services/api';
 import { Select } from '../../components/ui';
+import UnifiedCalendar from './UnifiedCalendar';
 import './VyjezdPanel.css';
 
 const isSaturday = (iso) => {
@@ -15,6 +17,8 @@ const isGlobus = (store) => {
     return name === 'globus' || name.startsWith('globus ');
 };
 
+const todayIso = () => format(new Date(), 'yyyy-MM-dd');
+
 function VyjezdPanel({ month, stores, user }) {
     const [data, setData] = useState(null);
     const [loading, setLoading] = useState(true);
@@ -23,7 +27,7 @@ function VyjezdPanel({ month, stores, user }) {
     const [info, setInfo] = useState('');
     const [kapacity, setKapacity] = useState([]);
     const [canManageKapacitu, setCanManageKapacitu] = useState(false);
-    const [novyDen, setNovyDen] = useState('');
+    const [selectedDates, setSelectedDates] = useState(() => new Set());
 
     const canManageKapacituLocal = useMemo(() => {
         if (user?.role === 'ADMIN') return true;
@@ -70,6 +74,30 @@ function VyjezdPanel({ month, stores, user }) {
     useEffect(() => {
         loadKapacity();
     }, [loadKapacity]);
+
+    useEffect(() => {
+        setSelectedDates(new Set());
+    }, [month]);
+
+    const existujiciDny = useMemo(
+        () => new Set(kapacity.map((row) => row.datum)),
+        [kapacity],
+    );
+
+    const noveDny = useMemo(
+        () => [...selectedDates].filter((day) => !existujiciDny.has(day)).sort(),
+        [selectedDates, existujiciDny],
+    );
+
+    const toggleDen = useCallback((dateStr) => {
+        if (!dateStr || existujiciDny.has(dateStr)) return;
+        setSelectedDates((prev) => {
+            const next = new Set(prev);
+            if (next.has(dateStr)) next.delete(dateStr);
+            else next.add(dateStr);
+            return next;
+        });
+    }, [existujiciDny]);
 
     const navrhni = async () => {
         setBusy(true);
@@ -129,15 +157,31 @@ function VyjezdPanel({ month, stores, user }) {
     };
 
     const pridejKapacitu = async () => {
-        if (!novyDen) return;
+        if (!noveDny.length) return;
         setBusy(true);
         setError('');
         setInfo('');
         try {
-            const payload = await shiftsAPI.createServisZauceniKapacita({ datum: novyDen, kapacita: 1 });
+            const payload = await shiftsAPI.createServisZauceniKapacita({
+                datumy: noveDny,
+                kapacita: 1,
+            });
             setKapacity(payload.polozky || []);
-            setNovyDen('');
-            setInfo('Kapacita zaučování přidána.');
+            setSelectedDates(new Set());
+            const created = payload.vytvoreno || 0;
+            const skipped = payload.preskoceno || 0;
+            const chyb = payload.chyby?.length || 0;
+            if (chyb) {
+                setError(payload.chyby.map((row) => `${row.datum}: ${row.error}`).join(' '));
+            }
+            setInfo(
+                created
+                    ? `Přidáno ${created} ${created === 1 ? 'den' : created < 5 ? 'dny' : 'dní'}`
+                        + (skipped ? ` (přeskočeno ${skipped}).` : '.')
+                    : skipped
+                        ? 'Vybrané dny už v kapacitě jsou.'
+                        : 'Nic nepřibylo.',
+            );
         } catch (err) {
             setError(err?.response?.data?.error || 'Kapacitu se nepodařilo založit.');
         } finally {
@@ -186,26 +230,41 @@ function VyjezdPanel({ month, stores, user }) {
                 <section className="vyjezd-card vyjezd-card--kapacita">
                     <header className="vyjezd-card__head">
                         <strong>Kapacita zaučování servis Globus</strong>
-                        <span>Volné dny pro zaučení</span>
+                        <span>Klikni nebo táhni jako u směn</span>
                     </header>
-                    <div className="vyjezd-kapacita__add">
-                        <input
-                            type="date"
-                            value={novyDen}
-                            min={`${month}-01`}
-                            max={`${month}-31`}
-                            disabled={busy}
-                            aria-label="Den kapacity zaučování"
-                            onChange={(event) => setNovyDen(event.target.value)}
+                    <div className="vyjezd-kapacita__calendar">
+                        <div className="vyjezd-kapacita__toolbar">
+                            <span>Vybráno nových: {noveDny.length}</span>
+                            <button
+                                type="button"
+                                className="btn-submit"
+                                onClick={pridejKapacitu}
+                                disabled={busy || noveDny.length === 0}
+                            >
+                                {noveDny.length
+                                    ? `Přidat dny (${noveDny.length})`
+                                    : 'Přidat dny'}
+                            </button>
+                        </div>
+                        <UnifiedCalendar
+                            month={month}
+                            variant="compact"
+                            selectedDates={selectedDates}
+                            enableDragSelect
+                            isDateEnabled={(date) => {
+                                const dateStr = format(date, 'yyyy-MM-dd');
+                                if (dateStr < todayIso()) return false;
+                                return !existujiciDny.has(dateStr);
+                            }}
+                            getExtraCellClass={(dateStr) => (
+                                existujiciDny.has(dateStr) ? 'uc-kapacita-exists' : ''
+                            )}
+                            onDateClick={(dateStr) => toggleDen(dateStr)}
+                            onDateDragSelect={(dateStr) => toggleDen(dateStr)}
                         />
-                        <button
-                            type="button"
-                            className="btn-secondary"
-                            onClick={pridejKapacitu}
-                            disabled={busy || !novyDen}
-                        >
-                            Přidat den
-                        </button>
+                        <p className="vyjezd-kapacita__hint">
+                            Modře = už založená kapacita. Vybrané dny přidej tlačítkem výše.
+                        </p>
                     </div>
                     {kapacity.length === 0 ? (
                         <p className="vyjezd-panel__status">V tomto měsíci zatím není žádný volný den.</p>

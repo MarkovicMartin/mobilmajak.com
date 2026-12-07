@@ -94,20 +94,31 @@
     background: #f8fbff;
 }
 
-.vyjezd-kapacita__add {
-    display: flex;
-    gap: 8px;
-    flex-wrap: wrap;
-    align-items: center;
-    margin-bottom: 8px;
+.vyjezd-kapacita__calendar {
+    margin-bottom: 10px;
 }
 
-.vyjezd-kapacita__add input[type="date"] {
-    height: 38px;
-    border: 1px solid var(--border-subtle, #e5e7eb);
-    border-radius: 8px;
-    padding: 0 8px;
-    background: var(--bg-card, #fff);
+.vyjezd-kapacita__toolbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 8px;
+    font-size: 14px;
+}
+
+.vyjezd-kapacita__hint {
+    margin: 8px 0 0;
+    font-size: 12px;
+    color: var(--brand-navy-muted, #64748b);
+}
+
+.vyjezd-kapacita__calendar .uc-cell.uc-kapacita-exists,
+.vyjezd-kapacita__calendar .uc-cell.disabled.uc-kapacita-exists {
+    background: #bfdbfe;
+    color: #1e3a8a;
+    font-weight: 600;
 }
 
 .vyjezd-kapacita__row {

@@ -95,6 +95,29 @@ class ServisZauceniTests(TestCase):
         with self._freeze_today():
             return zaloz_kapacitu(by, day, kapacita=kapacita)
 
+    def test_bulk_kapacity_vytvori_vic_dnu(self):
+        self.client.force_authenticate(user=self.vedouci)
+        days = [date(2026, 11, 18), date(2026, 11, 19), date(2026, 11, 20)]
+        with self._freeze_today():
+            res = self.client.post(
+                '/api/shifts/servis-zauceni/kapacity/',
+                {'datumy': [d.isoformat() for d in days], 'kapacita': 1},
+                format='json',
+            )
+        self.assertEqual(res.status_code, 201, res.data)
+        self.assertEqual(res.data['vytvoreno'], 3)
+        self.assertEqual(len(res.data['polozky']), 3)
+
+        with self._freeze_today():
+            again = self.client.post(
+                '/api/shifts/servis-zauceni/kapacity/',
+                {'datumy': [days[0].isoformat(), date(2026, 11, 21).isoformat()]},
+                format='json',
+            )
+        self.assertEqual(again.status_code, 201, again.data)
+        self.assertEqual(again.data['vytvoreno'], 1)
+        self.assertEqual(again.data['preskoceno'], 1)
+
     def test_kapacitu_zalozí_jen_admin_a_vedouci_globus(self):
         self.client.force_authenticate(user=self.jiny_vedouci)
         with self._freeze_today():

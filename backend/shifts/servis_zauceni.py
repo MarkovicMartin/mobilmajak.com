@@ -151,6 +151,34 @@ def zaloz_kapacitu(user, datum: date, kapacita: int = 1) -> ServisZauceniKapacit
     )
 
 
+def zaloz_kapacity(user, dates: list[date], kapacita: int = 1) -> dict:
+    """Vícenásobné založení. Už aktivní dny přeskočí."""
+    if not dates:
+        raise ServisZauceniChyba('Vyber aspoň jeden den.')
+    created = []
+    skipped = []
+    chyby = []
+    for day in sorted(set(dates)):
+        try:
+            store = globus_store()
+            if store:
+                existing = ServisZauceniKapacita.objects.filter(
+                    prodejna=store, datum=day, aktivni=True,
+                ).first()
+                if existing:
+                    skipped.append(day.isoformat())
+                    continue
+            created.append(zaloz_kapacitu(user, day, kapacita=kapacita))
+        except ServisZauceniChyba as exc:
+            chyby.append({'datum': day.isoformat(), 'error': str(exc)})
+    return {
+        'vytvoreno': len(created),
+        'preskoceno': len(skipped),
+        'ids': [row.id for row in created],
+        'chyby': chyby,
+    }
+
+
 def zrus_kapacitu(user, kapacita_id: int) -> None:
     if not can_manage_kapacitu(user):
         raise ServisZauceniChyba('Kapacitu ruší admin nebo vedoucí Globus.')

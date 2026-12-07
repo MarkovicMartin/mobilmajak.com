@@ -13,6 +13,7 @@ from shifts.servis_zauceni import (
     seznam_volnych,
     zablokovat,
     zaloz_kapacitu,
+    zaloz_kapacity,
     zrus_kapacitu,
     zrusit_blokaci,
 )
@@ -51,16 +52,34 @@ def kapacity(request):
         return Response({'error': 'Kapacitu zakládá admin nebo vedoucí Globus.'},
                         status=status.HTTP_403_FORBIDDEN)
     try:
-        datum = parse_datum(request.data.get('datum'))
         kapacita = int(request.data.get('kapacita') or 1)
+    except (TypeError, ValueError):
+        return Response({'error': 'Neplatná kapacita.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    raw_dates = request.data.get('datumy')
+    if raw_dates is not None:
+        if not isinstance(raw_dates, (list, tuple)) or not raw_dates:
+            return Response({'error': 'Vyber aspoň jeden den.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            dates = [parse_datum(item) for item in raw_dates]
+            result = zaloz_kapacity(request.user, dates, kapacita=kapacita)
+        except ServisZauceniChyba as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        ref = dates[0]
+        payload = seznam_kapacit(mesic=first_day(ref.year, ref.month))
+        payload['muze_spravovat'] = True
+        payload.update(result)
+        return Response(payload, status=status.HTTP_201_CREATED)
+
+    try:
+        datum = parse_datum(request.data.get('datum'))
         row = zaloz_kapacitu(request.user, datum, kapacita=kapacita)
     except ServisZauceniChyba as exc:
         return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
-    except (TypeError, ValueError):
-        return Response({'error': 'Neplatná kapacita.'}, status=status.HTTP_400_BAD_REQUEST)
     payload = seznam_kapacit(mesic=first_day(row.datum.year, row.datum.month))
     payload['muze_spravovat'] = True
     payload['vytvoreno_id'] = row.id
+    payload['vytvoreno'] = 1
     return Response(payload, status=status.HTTP_201_CREATED)
 
 

@@ -388,7 +388,10 @@ export const shiftsAPI = {
         return response.data;
     },
     createServisZauceniKapacita: async (payload) => {
-        const response = await api.post('/shifts/servis-zauceni/kapacity/', payload);
+        const body = Array.isArray(payload?.datumy)
+            ? { datumy: payload.datumy, kapacita: payload.kapacita || 1 }
+            : { datum: payload.datum || payload, kapacita: payload.kapacita || 1 };
+        const response = await api.post('/shifts/servis-zauceni/kapacity/', body);
         return response.data;
     },
     deleteServisZauceniKapacita: async (id) => {
