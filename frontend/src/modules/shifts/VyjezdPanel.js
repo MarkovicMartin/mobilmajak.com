@@ -215,14 +215,6 @@ function VyjezdPanel({ month, stores, user }) {
 
     return (
         <div className="vyjezd-panel">
-            <p className="vyjezd-panel__lead">
-                {jeProsinec ? 'Prosinec: jeden výjezd na prodejce. ' : 'Dva výjezdy na prodejce. '}
-                Vsetín jezdí na Přerov a Zlín, Zlín na Vsetín a Přerov,
-                Globus, Senimo, Šternberk a Přerov mezi sebou. Senimo v sobotu nejde vybrat.
-                Ručně lze zvolit i jinou prodejnu.
-                Kdo nedělá servis nebo se zaučuje, může místo klasického výjezdu zablokovat
-                termín zaučování na servisu Globus.
-            </p>
             {error && <div className="vyjezd-panel__error" role="alert">{error}</div>}
             {info && <p className="vyjezd-panel__info">{info}</p>}
 
