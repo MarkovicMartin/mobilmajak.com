@@ -227,69 +227,75 @@ function VyjezdPanel({ month, stores, user }) {
             {info && <p className="vyjezd-panel__info">{info}</p>}
 
             {canManageKapacitu && (
-                <section className="vyjezd-card vyjezd-card--kapacita">
-                    <header className="vyjezd-card__head">
+                <details className="vyjezd-card vyjezd-card--kapacita">
+                    <summary className="vyjezd-kapacita__summary">
                         <strong>Kapacita zaučování servis Globus</strong>
-                        <span>Klikni nebo táhni jako u směn</span>
-                    </header>
-                    <div className="vyjezd-kapacita__calendar">
-                        <div className="vyjezd-kapacita__toolbar">
-                            <span>Vybráno nových: {noveDny.length}</span>
-                            <button
-                                type="button"
-                                className="btn-submit"
-                                onClick={pridejKapacitu}
-                                disabled={busy || noveDny.length === 0}
-                            >
-                                {noveDny.length
-                                    ? `Přidat dny (${noveDny.length})`
-                                    : 'Přidat dny'}
-                            </button>
-                        </div>
-                        <UnifiedCalendar
-                            month={month}
-                            variant="compact"
-                            selectedDates={selectedDates}
-                            enableDragSelect
-                            isDateEnabled={(date) => {
-                                const dateStr = format(date, 'yyyy-MM-dd');
-                                if (dateStr < todayIso()) return false;
-                                return !existujiciDny.has(dateStr);
-                            }}
-                            getExtraCellClass={(dateStr) => (
-                                existujiciDny.has(dateStr) ? 'uc-kapacita-exists' : ''
-                            )}
-                            onDateClick={(dateStr) => toggleDen(dateStr)}
-                            onDateDragSelect={(dateStr) => toggleDen(dateStr)}
-                        />
-                        <p className="vyjezd-kapacita__hint">
-                            Modře = už založená kapacita. Vybrané dny přidej tlačítkem výše.
-                        </p>
-                    </div>
-                    {kapacity.length === 0 ? (
-                        <p className="vyjezd-panel__status">V tomto měsíci zatím není žádný volný den.</p>
-                    ) : (
-                        kapacity.map((row) => (
-                            <div key={row.id} className="vyjezd-kapacita__row">
-                                <span className="vyjezd-kapacita__datum">{row.datum}</span>
-                                <span>
-                                    {row.obsazeno}/{row.kapacita}
-                                    {row.prihlasky?.length
-                                        ? ` · ${row.prihlasky.map((p) => p.jmeno).join(', ')}`
-                                        : ' · volno'}
-                                </span>
+                        <span>
+                            {kapacity.length
+                                ? `${kapacity.length} ${kapacity.length === 1 ? 'den' : kapacity.length < 5 ? 'dny' : 'dní'} v měsíci`
+                                : 'založit volné dny'}
+                        </span>
+                    </summary>
+                    <div className="vyjezd-kapacita__body">
+                        <div className="vyjezd-kapacita__calendar">
+                            <div className="vyjezd-kapacita__toolbar">
+                                <span>Vybráno nových: {noveDny.length}</span>
                                 <button
                                     type="button"
-                                    className="btn-secondary"
-                                    disabled={busy}
-                                    onClick={() => smazKapacitu(row.id)}
+                                    className="btn-submit"
+                                    onClick={pridejKapacitu}
+                                    disabled={busy || noveDny.length === 0}
                                 >
-                                    Zrušit
+                                    {noveDny.length
+                                        ? `Přidat dny (${noveDny.length})`
+                                        : 'Přidat dny'}
                                 </button>
                             </div>
-                        ))
-                    )}
-                </section>
+                            <UnifiedCalendar
+                                month={month}
+                                variant="compact"
+                                selectedDates={selectedDates}
+                                enableDragSelect
+                                isDateEnabled={(date) => {
+                                    const dateStr = format(date, 'yyyy-MM-dd');
+                                    if (dateStr < todayIso()) return false;
+                                    return !existujiciDny.has(dateStr);
+                                }}
+                                getExtraCellClass={(dateStr) => (
+                                    existujiciDny.has(dateStr) ? 'uc-kapacita-exists' : ''
+                                )}
+                                onDateClick={(dateStr) => toggleDen(dateStr)}
+                                onDateDragSelect={(dateStr) => toggleDen(dateStr)}
+                            />
+                            <p className="vyjezd-kapacita__hint">
+                                Modře = už založená kapacita. Klikni nebo táhni jako u směn.
+                            </p>
+                        </div>
+                        {kapacity.length === 0 ? (
+                            <p className="vyjezd-panel__status">V tomto měsíci zatím není žádný volný den.</p>
+                        ) : (
+                            kapacity.map((row) => (
+                                <div key={row.id} className="vyjezd-kapacita__row">
+                                    <span className="vyjezd-kapacita__datum">{row.datum}</span>
+                                    <span>
+                                        {row.obsazeno}/{row.kapacita}
+                                        {row.prihlasky?.length
+                                            ? ` · ${row.prihlasky.map((p) => p.jmeno).join(', ')}`
+                                            : ' · volno'}
+                                    </span>
+                                    <button
+                                        type="button"
+                                        className="btn-secondary"
+                                        disabled={busy}
+                                        onClick={() => smazKapacitu(row.id)}
+                                    >
+                                        Zrušit
+                                    </button>
+                                </div>
+                            ))
+                        )}
+                    </div>
+                </details>
             )}
 
             <div className="vyjezd-panel__actions">

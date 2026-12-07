@@ -92,10 +92,46 @@
 .vyjezd-card--kapacita {
     border-color: #bfdbfe;
     background: #f8fbff;
+    padding: 0;
+}
+
+.vyjezd-kapacita__summary {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 14px;
+    cursor: pointer;
+    list-style: none;
+    user-select: none;
+}
+
+.vyjezd-kapacita__summary::-webkit-details-marker {
+    display: none;
+}
+
+.vyjezd-kapacita__summary::before {
+    content: '▸';
+    color: var(--brand-navy-muted, #64748b);
+    flex-shrink: 0;
+}
+
+.vyjezd-card--kapacita[open] > .vyjezd-kapacita__summary::before {
+    content: '▾';
+}
+
+.vyjezd-kapacita__summary span {
+    color: var(--brand-navy-muted, #64748b);
+    font-size: 13px;
+}
+
+.vyjezd-kapacita__body {
+    padding: 0 14px 12px;
+    border-top: 1px solid #dbeafe;
 }
 
 .vyjezd-kapacita__calendar {
-    margin-bottom: 10px;
+    margin: 10px 0;
 }
 
 .vyjezd-kapacita__toolbar {
