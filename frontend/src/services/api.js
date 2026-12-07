@@ -74,9 +74,9 @@ export const userAPI = {
         return response.data;
     },
 
-    // Získání aktuálního uživatele
+    // Získání aktuálního uživatele (krátký timeout – boot nesmí viset na spinneru)
     getCurrentUser: async () => {
-        const response = await api.get('/users/current/');
+        const response = await api.get('/users/current/', { timeout: 8000 });
         return response.data;
     },
 
@@ -381,6 +381,34 @@ export const shiftsAPI = {
     },
     markVyjezdNotificationsRead: async (ids) => {
         const response = await api.post('/shifts/vyjezdy/notifikace/mark-read/', { ids });
+        return response.data;
+    },
+    listServisZauceniKapacity: async (mesic) => {
+        const response = await api.get('/shifts/servis-zauceni/kapacity/', { params: { mesic } });
+        return response.data;
+    },
+    createServisZauceniKapacita: async (payload) => {
+        const response = await api.post('/shifts/servis-zauceni/kapacity/', payload);
+        return response.data;
+    },
+    deleteServisZauceniKapacita: async (id) => {
+        const response = await api.delete(`/shifts/servis-zauceni/kapacity/${id}/`);
+        return response.data;
+    },
+    listServisZauceniVolne: async () => {
+        const response = await api.get('/shifts/servis-zauceni/volne/');
+        return response.data;
+    },
+    zablokovatServisZauceni: async (kapacitaId) => {
+        const response = await api.post('/shifts/servis-zauceni/zablokovat/', {
+            kapacita_id: kapacitaId,
+        });
+        return response.data;
+    },
+    zrusitServisZauceni: async (navrhId) => {
+        const response = await api.post('/shifts/servis-zauceni/zrusit/', {
+            navrh_id: navrhId,
+        });
         return response.data;
     },
 };

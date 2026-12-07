@@ -2,7 +2,7 @@
 /**
  * Zapíše jisté kategorie do Symplia.
  * stdin: {"polozky":[{"kod":"P1","kategorie":[15555]}]}
- * stdout: {"zapsano":N,"preskoceno":N}
+ * stdout: {"zapsano":N,"preskoceno":N,"kody":["P1"]}
  * Nejistý kód se sem vůbec nedostane. Když se list nepodaří nastavit, kód se přeskočí.
  */
 const fs = require('fs');
@@ -118,7 +118,7 @@ async function main() {
   const { polozky } = await readStdin();
   const list = Array.isArray(polozky) ? polozky : [];
   if (!list.length) {
-    process.stdout.write('{"zapsano":0,"preskoceno":0}\n');
+    process.stdout.write('{"zapsano":0,"preskoceno":0,"kody":[]}\n');
     return;
   }
   const options = new chrome.Options();
@@ -139,12 +139,12 @@ async function main() {
     await loginSymplio(driver, { store: 'globus' });
     await sleep(1000);
     const rows = await driver.executeAsyncScript(ZAPIS, list, PRACOVNI);
-    const zapsano = rows.filter((r) => r.stav === 'zapsano').length;
-    const preskoceno = rows.length - zapsano;
+    const kody = rows.filter((r) => r.stav === 'zapsano').map((r) => r.kod);
+    const preskoceno = rows.length - kody.length;
     for (const row of rows) {
       if (row.stav !== 'zapsano') console.error(`přeskočeno ${row.kod} (${row.duvod || ''})`);
     }
-    process.stdout.write(`${JSON.stringify({ zapsano, preskoceno })}\n`);
+    process.stdout.write(`${JSON.stringify({ zapsano: kody.length, preskoceno, kody })}\n`);
   } finally {
     await driver.quit();
   }

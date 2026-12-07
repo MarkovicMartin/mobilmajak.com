@@ -11,14 +11,17 @@ const RAGE_MIN_CLICKS = 7;
 const DEAD_CLICK_WINDOW_MS = 2500;
 const DEAD_CLICK_MIN = 3;
 const MIN_REPORT_INTERVAL_MS = 3 * 60 * 1000;
+const API_ERROR_REPORT_COOLDOWN_MS = 15 * 60 * 1000;
 const JS_ERROR_MIN_OCCURRENCES = 2;
-const API_ERROR_MIN_OCCURRENCES = 2;
+const API_ERROR_MIN_OCCURRENCES = 3;
 
 const clickBuckets = new Map();
 const deadClickBuckets = new Map();
 const jsErrorCounts = new Map();
 const apiErrorCounts = new Map();
 let lastReportAt = 0;
+let lastApiErrorReportAt = 0;
+let apiErrorSuppressedUntil = 0;
 
 const JS_ERROR_IGNORE = [
     /resizeobserver loop/i,
@@ -96,15 +99,25 @@ function bumpStrikeCounter(map, key, windowMs) {
 
 export async function reportUxFriction(payload) {
     const now = Date.now();
-    if (now - lastReportAt < MIN_REPORT_INTERVAL_MS) {
+    if (payload.kind === 'api_error') {
+        if (now < apiErrorSuppressedUntil) {
+            return;
+        }
+        if (now - lastApiErrorReportAt < API_ERROR_REPORT_COOLDOWN_MS) {
+            return;
+        }
+    } else if (now - lastReportAt < MIN_REPORT_INTERVAL_MS) {
         return;
     }
 
     const route = payload.route || window.location.pathname;
     const screen = payload.screen || routeToScreen(route);
-    const element = payload.element || '';
+    const element = payload.kind === 'api_error' ? '' : (payload.element || '');
     const detail = payload.detail || '';
-    const key = sessionKey(payload.kind, route, element, detail);
+    // api_error: 1 report / session / obrazovka (ne per endpoint)
+    const key = payload.kind === 'api_error'
+        ? sessionKey(payload.kind, route, '', '')
+        : sessionKey(payload.kind, route, element, detail);
     if (SESSION_SENT.has(key)) {
         return;
     }
@@ -121,9 +134,18 @@ export async function reportUxFriction(payload) {
         });
         if (!res.data?.skipped) {
             lastReportAt = now;
+            if (payload.kind === 'api_error') {
+                lastApiErrorReportAt = now;
+            }
+        } else if (res.data?.reason === 'api_error_storm' || res.data?.reason === 'global_hourly_limit') {
+            apiErrorSuppressedUntil = now + API_ERROR_REPORT_COOLDOWN_MS;
         }
     } catch {
         SESSION_SENT.delete(key);
+        // Při výpadku API další UX reporty jen zahltí frontu – krátce potlač.
+        if (payload.kind === 'api_error') {
+            apiErrorSuppressedUntil = Date.now() + API_ERROR_REPORT_COOLDOWN_MS;
+        }
     }
 }
 
@@ -221,7 +243,11 @@ export function startUxFrictionMonitor() {
 export function reportApiUxError(error) {
     const status = error?.response?.status;
     const url = error?.config?.url || '';
-    if (!status || status === 401 || status === 403) {
+    // Síťový výpadek / timeout bez HTTP statusu → nehlásit jako UX ticket
+    if (!status) {
+        return;
+    }
+    if (status === 401 || status === 403) {
         return;
     }
     if (url.includes('/tickets/ux-friction')) {
@@ -230,8 +256,14 @@ export function reportApiUxError(error) {
     if (status < 500) {
         return;
     }
+    // 502/503/504 = infra výpadek, ne UX bug na konkrétní obrazovce
+    if (status === 502 || status === 503 || status === 504) {
+        apiErrorSuppressedUntil = Math.max(apiErrorSuppressedUntil, Date.now() + API_ERROR_REPORT_COOLDOWN_MS);
+        return;
+    }
     const method = (error?.config?.method || 'get').toUpperCase();
-    const strikeKey = `${method}|${url}|${status}`;
+    // Agreguj podle statusu, ne podle URL – jinak každý poll endpoint = nový ticket
+    const strikeKey = `${status}`;
     const count = bumpStrikeCounter(apiErrorCounts, strikeKey, 5 * 60 * 1000);
     if (count < API_ERROR_MIN_OCCURRENCES) {
         return;
@@ -239,6 +271,6 @@ export function reportApiUxError(error) {
     apiErrorCounts.delete(strikeKey);
     reportUxFriction({
         kind: 'api_error',
-        detail: `${method} ${url} → HTTP ${status} (${count}× za 5 min)`,
+        detail: `HTTP ${status} (${count}× za 5 min), např. ${method} ${url}`,
     });
 }

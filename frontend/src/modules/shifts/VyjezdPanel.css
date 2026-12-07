@@ -83,8 +83,49 @@
     color: var(--brand-navy-muted, #64748b);
 }
 
+.vyjezd-row__servis {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--brand-navy, #0f172a);
+}
+
+.vyjezd-card--kapacita {
+    border-color: #bfdbfe;
+    background: #f8fbff;
+}
+
+.vyjezd-kapacita__add {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+    margin-bottom: 8px;
+}
+
+.vyjezd-kapacita__add input[type="date"] {
+    height: 38px;
+    border: 1px solid var(--border-subtle, #e5e7eb);
+    border-radius: 8px;
+    padding: 0 8px;
+    background: var(--bg-card, #fff);
+}
+
+.vyjezd-kapacita__row {
+    display: grid;
+    grid-template-columns: 120px 1fr auto;
+    gap: 8px;
+    align-items: center;
+    margin-top: 6px;
+    font-size: 14px;
+}
+
+.vyjezd-kapacita__datum {
+    font-variant-numeric: tabular-nums;
+}
+
 @media (max-width: 720px) {
-    .vyjezd-row {
+    .vyjezd-row,
+    .vyjezd-kapacita__row {
         grid-template-columns: 1fr;
     }
 }

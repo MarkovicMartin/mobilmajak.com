@@ -243,8 +243,6 @@ const TasksManageModule = ({ embedded = false }) => {
                 const task = await taskAPI.get(taskIdFromNav);
                 if (cancelled || !task?.id) return;
                 // Reset filtrů, ať je úkol vidět v seznamu
-                setFilterStav('vse');
-                setFilterSpecial('');
                 setFilterStore('');
                 setFilterAssignee('');
                 setTasks((list) => (

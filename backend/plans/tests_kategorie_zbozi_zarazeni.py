@@ -1,6 +1,15 @@
+from unittest.mock import patch
+
 from django.test import SimpleTestCase
 
-from plans.kategorie_zbozi_zarazeni import je_k_zapisu, nacti_katalog, rozhodni
+from plans.kategorie_zbozi_zarazeni import (
+    je_k_zapisu,
+    kody_k_prepisu,
+    nacti_katalog,
+    prepis_zapsane_prodeje,
+    prodejni_kategorie,
+    rozhodni,
+)
 
 KATALOG = [
     {'id': 15555, 'v': 's', 'n': 'iPhone 18 Pro Max'},
@@ -112,6 +121,45 @@ class RozhodniTests(SimpleTestCase):
         )
         self.assertEqual(redmi['stav'], 'jiste')
         self.assertEqual([k['id'] for k in redmi['kategorie']], [15568])
+
+    def test_strojove_sklo_a_kryt_plni_cil(self):
+        sklo = rozhodni(
+            'Tvrzené / ochranné sklo Apple iPhone 18 Pro Max černé - 5D Mr. Monkey Glass',
+            'P154391', KATALOG,
+        )
+        kryt = rozhodni(
+            'Pouzdro / obal na Xiaomi Redmi 17 4G / 17 5G EU Luna Book Carbon blue',
+            'P154585', KATALOG,
+        )
+        telefon = rozhodni(
+            'Apple iPhone 12 Mini 128GB modrý - použitý (C)',
+            'V26110031', KATALOG,
+        )
+        self.assertEqual(prodejni_kategorie(sklo), ('PŘÍSLUŠENSTVÍ', 'Skla a fólie', ''))
+        self.assertEqual(prodejni_kategorie(kryt), ('PŘÍSLUŠENSTVÍ', 'Pouzdra a kryty', ''))
+        self.assertIsNone(prodejni_kategorie(telefon))
+
+    def test_prepis_jen_zapsanych_kodu(self):
+        sklo = rozhodni(
+            'Tvrzené / ochranné sklo Apple iPhone 18 Pro Max černé - 5D Mr. Monkey Glass',
+            'P154391', KATALOG,
+        )
+        kryt = rozhodni(
+            'Pouzdro / obal na Xiaomi Redmi 17 4G / 17 5G EU Luna Book Carbon blue',
+            'P154585', KATALOG,
+        )
+        sklo['kod'] = 'P154391'
+        kryt['kod'] = 'P154585'
+        self.assertEqual(kody_k_prepisu({'kody': ['P154391']}, [sklo, kryt]), ['P154391'])
+        self.assertEqual(
+            kody_k_prepisu({'zapsano': 2, 'preskoceno': 0}, [sklo, kryt]),
+            ['P154391', 'P154585'],
+        )
+        self.assertEqual(kody_k_prepisu({'zapsano': 1, 'preskoceno': 1}, [sklo, kryt]), [])
+        with patch('plans.kategorie_zbozi.aktualizuj_kategorii_kodu', return_value=4) as update:
+            radku = prepis_zapsane_prodeje([sklo, kryt], ['P154391'])
+        self.assertEqual(radku, 4)
+        update.assert_called_once_with('P154391', 'PŘÍSLUŠENSTVÍ', 'Skla a fólie', '')
 
     def test_katalog_ma_sklo_18_pro_max(self):
         katalog = nacti_katalog()

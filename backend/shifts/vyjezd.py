@@ -225,6 +225,7 @@ def _prodej_occupancy(rok: int, mesic: int) -> dict[tuple[int, date], int]:
     navrh_qs = VyjezdNavrh.objects.filter(
         mesic=first_day(rok, mesic),
         stav=VyjezdNavrh.STAV_NAVRH,
+        typ=VyjezdNavrh.TYP_PRODEJNA,
     ).only('prodejna_id', 'datum')
     for navrh in navrh_qs:
         key = (navrh.prodejna_id, navrh.datum)
@@ -359,6 +360,12 @@ def _orez_prebytecne(rok: int, mesic: int) -> int:
     for items in by_user.values():
         potvrzene = [row for row in items if row.stav == VyjezdNavrh.STAV_POTVRZENO]
         navrhy = [row for row in items if row.stav == VyjezdNavrh.STAV_NAVRH]
+        # Nechat zaučování servisu; škrtnout klasické výjezdy.
+        navrhy.sort(key=lambda row: (
+            0 if row.typ == VyjezdNavrh.TYP_SERVIS_ZAUCENI else 1,
+            row.datum,
+            row.id,
+        ))
         keep = max(0, quota - len(potvrzene))
         extra = navrhy[keep:]
         if not extra:
@@ -418,7 +425,11 @@ def _format_polozky(rows) -> str:
     parts = []
     for row in rows:
         nazev = row.prodejna.nazev if row.prodejna_id else ''
-        parts.append(f'{row.datum.day}. {row.datum.month}. {nazev}')
+        if getattr(row, 'typ', None) == VyjezdNavrh.TYP_SERVIS_ZAUCENI:
+            label = f'{nazev} (servis)'
+        else:
+            label = nazev
+        parts.append(f'{row.datum.day}. {row.datum.month}. {label}')
     return ', '.join(parts)
 
 
@@ -470,6 +481,8 @@ def notifikuj_zmenu(navrh: VyjezdNavrh):
 def over_manualni_zmenu(navrh: VyjezdNavrh, datum: date, prodejna: Prodejna):
     if navrh.stav != VyjezdNavrh.STAV_NAVRH:
         raise VyjezdChyba('Potvrzený návrh už nejde měnit.')
+    if navrh.typ == VyjezdNavrh.TYP_SERVIS_ZAUCENI:
+        raise VyjezdChyba('Zaučování servis Globus se nemění ručně – zruš blokaci a vyber jiný termín.')
     if datum.year != navrh.mesic.year or datum.month != navrh.mesic.month:
         raise VyjezdChyba('Den musí zůstat ve stejném měsíci.')
     if prodejna.id == navrh.user.prodejna_id:
@@ -504,6 +517,7 @@ def _jmeno(user) -> str:
 
 
 def _obsazeno(navrh: VyjezdNavrh) -> bool:
+    slot = 'servis' if navrh.typ == VyjezdNavrh.TYP_SERVIS_ZAUCENI else 'prodej'
     qs = Smena.objects.filter(
         datum=navrh.datum,
         prodejna_id=navrh.prodejna_id,
@@ -511,13 +525,15 @@ def _obsazeno(navrh: VyjezdNavrh) -> bool:
         typ_smeny='prace',
     ).exclude(user_id=navrh.user_id)
     for smena in qs:
-        if shift_store_role_slot(smena.pozice_smeny, smena.brigadnik_rezim) == 'prodej':
+        if shift_store_role_slot(smena.pozice_smeny, smena.brigadnik_rezim) == slot:
             return True
-    return VyjezdNavrh.objects.filter(
+    ostatni = VyjezdNavrh.objects.filter(
         datum=navrh.datum,
         prodejna_id=navrh.prodejna_id,
         stav=VyjezdNavrh.STAV_NAVRH,
-    ).exclude(pk=navrh.pk).exists()
+        typ=navrh.typ,
+    ).exclude(pk=navrh.pk)
+    return ostatni.exists()
 
 
 def seznam_mesice(rok: int, mesic: int) -> dict:
@@ -544,6 +560,7 @@ def seznam_mesice(rok: int, mesic: int) -> dict:
             'datum': row.datum.isoformat(),
             'prodejna_id': row.prodejna_id,
             'prodejna_nazev': row.prodejna.nazev,
+            'typ': row.typ,
             'obsazeno': _obsazeno(row) if row.stav == VyjezdNavrh.STAV_NAVRH else False,
             'stav': row.stav,
         })
@@ -593,6 +610,7 @@ def moje_skupiny(user) -> list[dict]:
                     'prodejna_id': row.prodejna_id,
                     'prodejna_nazev': row.prodejna.nazev,
                     'prodejna': row.prodejna.nazev_kratkiy or row.prodejna.nazev,
+                    'typ': row.typ,
                 }
                 for row in month_rows
             ],
@@ -626,6 +644,7 @@ def vyjezdy_pro_kalendar(rok: int, mesic: int, *, prodejna=None, person_user_id=
             'prodejna': row.prodejna.nazev_kratkiy or row.prodejna.nazev,
             'datum': key,
             'stav': row.stav,
+            'typ': row.typ,
         })
     return data
 
@@ -634,6 +653,7 @@ def potvrdit_navrh(navrh: VyjezdNavrh) -> Smena:
     if navrh.stav != VyjezdNavrh.STAV_NAVRH:
         raise VyjezdChyba('Návrh už je vyřízený.')
     store = navrh.prodejna
+    je_servis = navrh.typ == VyjezdNavrh.TYP_SERVIS_ZAUCENI
     if je_senimo_sobota(store, navrh.datum):
         raise VyjezdChyba('Senimo v sobotu nelze potvrdit.')
     times = _opening_times(store, navrh.datum)
@@ -645,16 +665,22 @@ def potvrdit_navrh(navrh: VyjezdNavrh) -> Smena:
     cas_od, cas_do = capped
     from shifts.shift_helpers import find_store_role_slot_conflict
 
+    pozice = 'servis' if je_servis else 'prodej'
     conflict = find_store_role_slot_conflict(
         navrh.datum,
         store,
         'prace',
         cas_od,
         cas_do,
-        'prodej',
+        pozice,
         'prodejce',
     )
     if conflict and conflict.user_id != navrh.user_id:
+        if je_servis:
+            raise VyjezdChyba(
+                f'Na {store.nazev} už {navrh.datum.day}. {navrh.datum.month}. někdo dělá servis. '
+                'Vyber jiný den.'
+            )
         raise VyjezdChyba(
             f'Na {store.nazev} už {navrh.datum.day}. {navrh.datum.month}. někdo prodává. '
             'Vyber jiný den.'
@@ -673,9 +699,13 @@ def potvrdit_navrh(navrh: VyjezdNavrh) -> Smena:
             cas_od=cas_od,
             cas_do=cas_do,
             typ_smeny='prace',
-            pozice_smeny='prodej',
+            pozice_smeny=pozice,
             brigadnik_rezim='prodejce',
-            poznamka='Výjezd na jinou prodejnu',
+            poznamka=(
+                'Výjezd – zaučování servis Globus'
+                if je_servis
+                else 'Výjezd na jinou prodejnu'
+            ),
         )
         navrh.stav = VyjezdNavrh.STAV_POTVRZENO
         navrh.smena = smena

@@ -406,6 +406,13 @@ class VyjezdNavrh(models.Model):
         (STAV_ZRUSENO, 'Zrušeno'),
     ]
 
+    TYP_PRODEJNA = 'prodejna'
+    TYP_SERVIS_ZAUCENI = 'servis_zauceni'
+    TYP_CHOICES = [
+        (TYP_PRODEJNA, 'Výjezd na prodejnu'),
+        (TYP_SERVIS_ZAUCENI, 'Zaučování servis Globus'),
+    ]
+
     user = models.ForeignKey(WebUser, on_delete=models.CASCADE, related_name='vyjezd_navrhy')
     mesic = models.DateField(verbose_name='Měsíc (první den)')
     datum = models.DateField()
@@ -413,6 +420,20 @@ class VyjezdNavrh(models.Model):
         'stores.Prodejna',
         on_delete=models.CASCADE,
         related_name='vyjezd_navrhy',
+    )
+    typ = models.CharField(
+        max_length=20,
+        choices=TYP_CHOICES,
+        default=TYP_PRODEJNA,
+        verbose_name='Typ výjezdu',
+    )
+    kapacita = models.ForeignKey(
+        'ServisZauceniKapacita',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='navrhy',
+        verbose_name='Kapacita zaučování',
     )
     stav = models.CharField(max_length=20, choices=STAV_CHOICES, default=STAV_NAVRH)
     smena = models.ForeignKey(
@@ -432,7 +453,44 @@ class VyjezdNavrh(models.Model):
         ordering = ['mesic', 'user_id', 'datum']
 
     def __str__(self):
-        return f'{self.user_id} {self.datum} → {self.prodejna_id} ({self.stav})'
+        return f'{self.user_id} {self.datum} → {self.prodejna_id} ({self.stav}/{self.typ})'
+
+
+class ServisZauceniKapacita(models.Model):
+    """Volný den zaučování na servisu Globus – zakládá vedoucí Globus / admin."""
+
+    datum = models.DateField()
+    prodejna = models.ForeignKey(
+        'stores.Prodejna',
+        on_delete=models.CASCADE,
+        related_name='servis_zauceni_kapacity',
+    )
+    kapacita = models.PositiveSmallIntegerField(default=1)
+    vytvoril = models.ForeignKey(
+        WebUser,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='servis_zauceni_kapacity',
+    )
+    aktivni = models.BooleanField(default=True)
+    vytvoreno = SafeDateTimeField(auto_now_add=True)
+    upraveno = SafeDateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'WEB_SERVIS_ZAUCENI_KAPACITA'
+        verbose_name = 'Kapacita zaučování servis'
+        verbose_name_plural = 'Kapacity zaučování servis'
+        ordering = ['datum']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['prodejna', 'datum'],
+                name='uniq_servis_zauceni_prodejna_datum',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.datum} {self.prodejna_id} (kap {self.kapacita})'
 
 
 class VyjezdNotifikace(models.Model):

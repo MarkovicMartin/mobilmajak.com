@@ -66,23 +66,25 @@ UX_FRICTION_LABELS = {
 }
 
 UX_FRICTION_DEDUP_HOURS = 48
-UX_FRICTION_MAX_PER_USER_PER_DAY = 5
+UX_FRICTION_MAX_PER_USER_PER_DAY = 3
+UX_FRICTION_GLOBAL_MAX_PER_HOUR = 15
+UX_FRICTION_API_ERROR_GLOBAL_MAX_PER_10MIN = 5
 
 
 def _ux_normalize_detail(kind, detail):
     detail = (detail or '').strip()
-    if kind in ('dead_click', 'rage_click'):
+    if kind in ('dead_click', 'rage_click', 'api_error'):
+        # api_error: detail (URL/status) se liší u každého endpointu → dedup jen podle obrazovky
         return ''
     if kind == 'js_error' and ' @ ' in detail:
         return detail.split(' @ ', 1)[0].strip()
-    if kind == 'api_error':
-        return detail.split(' (', 1)[0].strip()
     return detail
 
 
 def _ux_fingerprint(user_id, kind, route, element, detail):
     detail = _ux_normalize_detail(kind, detail)
-    raw = f'{user_id}|{kind}|{route}|{element}|{detail}'[:500]
+    element_part = '' if kind == 'api_error' else element
+    raw = f'{user_id}|{kind}|{route}|{element_part}|{detail}'[:500]
     return hashlib.sha256(raw.encode('utf-8')).hexdigest()[:20]
 
 
@@ -91,6 +93,22 @@ def _ux_auto_ticket_count_24h(user_id):
     return Ticket.objects.filter(
         autor_id=user_id,
         nazev__startswith='[UX]',
+        vytvoreno__gte=since,
+    ).count()
+
+
+def _ux_global_ticket_count(within):
+    since = timezone.now() - within
+    return Ticket.objects.filter(
+        nazev__startswith='[UX]',
+        vytvoreno__gte=since,
+    ).count()
+
+
+def _ux_api_error_ticket_count_10m():
+    since = timezone.now() - timedelta(minutes=10)
+    return Ticket.objects.filter(
+        nazev__startswith='[UX] Chyba API',
         vytvoreno__gte=since,
     ).count()
 
@@ -112,6 +130,12 @@ def ux_friction_report(request):
     detail = (request.data.get('detail') or '').strip()[:1000]
     url = (request.data.get('url') or '').strip()[:500]
 
+    if _ux_global_ticket_count(timedelta(hours=1)) >= UX_FRICTION_GLOBAL_MAX_PER_HOUR:
+        return Response({'success': True, 'skipped': True, 'reason': 'global_hourly_limit'})
+
+    if kind == 'api_error' and _ux_api_error_ticket_count_10m() >= UX_FRICTION_API_ERROR_GLOBAL_MAX_PER_10MIN:
+        return Response({'success': True, 'skipped': True, 'reason': 'api_error_storm'})
+
     if _ux_auto_ticket_count_24h(request.user.id) >= UX_FRICTION_MAX_PER_USER_PER_DAY:
         return Response({'success': True, 'skipped': True, 'reason': 'daily_limit'})
 
@@ -128,7 +152,7 @@ def ux_friction_report(request):
         f'Obrazovka: {screen_label}',
         f'Cesta: {route or "—"}',
     ]
-    if element:
+    if element and kind != 'api_error':
         popis_lines.append(f'Prvek: {element}')
     if detail:
         popis_lines.append(f'Detail: {detail}')
@@ -143,7 +167,9 @@ def ux_friction_report(request):
         autor_id=request.user.id,
         autor_jmeno=jmeno or str(request.user.id),
     )
-    notify_ticket_created(ticket)
+    # UX auto-tickety nevolají N8N webhook – při výpadku API to jen násobí zátěž.
+    if kind not in ('api_error',):
+        notify_ticket_created(ticket)
 
     TicketUserReadState.objects.update_or_create(
         user_id=request.user.id,

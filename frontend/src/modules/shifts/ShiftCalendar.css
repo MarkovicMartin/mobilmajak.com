@@ -545,6 +545,43 @@
     cursor: pointer;
 }
 
+.servis-zauceni-banner {
+    margin-bottom: 12px;
+    padding: 12px 16px;
+    background: #eff6ff;
+    border: 1px solid #93c5fd;
+    border-radius: 8px;
+    color: #1e3a8a;
+    font-size: 14px;
+    line-height: 1.45;
+}
+
+.servis-zauceni-banner p {
+    margin: 4px 0 8px;
+}
+
+.servis-zauceni-banner__error {
+    margin-bottom: 8px;
+    color: #991b1b;
+}
+
+.servis-zauceni-banner__list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.servis-zauceni-banner__list li {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
 .shift-item--vyjezd {
     position: relative;
     z-index: 6;
@@ -563,6 +600,12 @@
     box-shadow: 0 0 0 2px #fff4cc;
 }
 
+.shift-item--vyjezd-servis {
+    background: #dbeafe;
+    border-color: #3b82f6;
+    color: #1e3a8a;
+    box-shadow: 0 0 0 2px #dbeafe;
+}
 
 .legend-swatch--vyjezd {
     background: #fff8e1;

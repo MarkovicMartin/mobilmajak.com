@@ -3,6 +3,7 @@ from . import views
 from . import payroll_views
 from . import camera_views
 from . import vyjezd_views
+from . import servis_zauceni_views
 
 urlpatterns = [
     # Počet směn prodejce na prodejně v měsíci (typ=prace)
@@ -27,7 +28,26 @@ urlpatterns = [
     path('vyjezdy/notifikace/', vyjezd_views.vyjezd_notifikace, name='vyjezd_notifikace'),
     path('vyjezdy/notifikace/mark-read/', vyjezd_views.vyjezd_notifikace_mark_read, name='vyjezd_notifikace_mark_read'),
     path('vyjezdy/<int:navrh_id>/', vyjezd_views.vyjezd_detail, name='vyjezd_detail'),
-    
+
+    # Zaučování servis Globus
+    path('servis-zauceni/kapacity/', servis_zauceni_views.kapacity, name='servis_zauceni_kapacity'),
+    path(
+        'servis-zauceni/kapacity/<int:kapacita_id>/',
+        servis_zauceni_views.kapacita_detail,
+        name='servis_zauceni_kapacita_detail',
+    ),
+    path('servis-zauceni/volne/', servis_zauceni_views.volne, name='servis_zauceni_volne'),
+    path(
+        'servis-zauceni/zablokovat/',
+        servis_zauceni_views.zablokovat_termin,
+        name='servis_zauceni_zablokovat',
+    ),
+    path(
+        'servis-zauceni/zrusit/',
+        servis_zauceni_views.zrusit_termin,
+        name='servis_zauceni_zrusit',
+    ),
+
     # Docházka (check-in/out/pauza)
     path('attendance/', views.dochazka_akce, name='dochazka_akce'),
     

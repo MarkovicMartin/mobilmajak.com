@@ -100,7 +100,11 @@ function ShiftCalendar({
     const [vyjezdKPotvrzeni, setVyjezdKPotvrzeni] = useState(null);
     const [vyjezdError, setVyjezdError] = useState('');
     const [vyjezdBusy, setVyjezdBusy] = useState(false);
+    const [servisVolne, setServisVolne] = useState([]);
+    const [servisBusy, setServisBusy] = useState(false);
+    const [servisError, setServisError] = useState('');
     const canManageVyjezd = user?.role === 'ADMIN' || user?.role === 'VEDOUCI';
+    const muzeBlokovatServis = user?.servis_uroven === 'zadna' || user?.servis_uroven === 'zauceni';
     const [seeAllEmployees, setSeeAllEmployees] = useState(false);
     const [svatky, setSvatky] = useState({});
     const [loading, setLoading] = useState(true);
@@ -135,6 +139,55 @@ function ShiftCalendar({
         })();
         return () => { cancelled = true; };
     }, [refreshTrigger, user?.id]);
+
+    useEffect(() => {
+        let cancelled = false;
+        if (!muzeBlokovatServis) {
+            setServisVolne([]);
+            return undefined;
+        }
+        (async () => {
+            try {
+                const data = await shiftsAPI.listServisZauceniVolne();
+                if (!cancelled) setServisVolne(data.polozky || []);
+            } catch {
+                if (!cancelled) setServisVolne([]);
+            }
+        })();
+        return () => { cancelled = true; };
+    }, [refreshTrigger, user?.id, muzeBlokovatServis]);
+
+    const zablokovatServis = async (kapacitaId) => {
+        setServisBusy(true);
+        setServisError('');
+        try {
+            const data = await shiftsAPI.zablokovatServisZauceni(kapacitaId);
+            setServisVolne(data.polozky || []);
+            const moje = await shiftsAPI.mojeVyjezdy();
+            setVyjezdBannery(moje.skupiny || []);
+            onRefresh?.();
+        } catch (err) {
+            setServisError(err?.response?.data?.error || 'Termín se nepodařilo zablokovat.');
+        } finally {
+            setServisBusy(false);
+        }
+    };
+
+    const zrusitServis = async (navrhId) => {
+        setServisBusy(true);
+        setServisError('');
+        try {
+            const data = await shiftsAPI.zrusitServisZauceni(navrhId);
+            setServisVolne(data.polozky || []);
+            const moje = await shiftsAPI.mojeVyjezdy();
+            setVyjezdBannery(moje.skupiny || []);
+            onRefresh?.();
+        } catch (err) {
+            setServisError(err?.response?.data?.error || 'Blokaci se nepodařilo zrušit.');
+        } finally {
+            setServisBusy(false);
+        }
+    };
 
     const fetchKalendarData = async () => {
         try {
@@ -495,6 +548,46 @@ function ShiftCalendar({
                     {skupina.text}
                 </button>
             ))}
+            {muzeBlokovatServis && servisVolne.length > 0 && (
+                <div className="servis-zauceni-banner">
+                    <strong>Volné termíny zaučování servis Globus</strong>
+                    <p>Zablokováním nahradíš jeden klasický výjezd v daném měsíci.</p>
+                    {servisError && <div className="servis-zauceni-banner__error">{servisError}</div>}
+                    <ul className="servis-zauceni-banner__list">
+                        {servisVolne.map((row) => (
+                            <li key={row.id}>
+                                <span>
+                                    {row.datum}
+                                    {row.moje_navrh_id
+                                        ? row.moje_stav === 'potvrzeno'
+                                            ? ' · tvoje směna'
+                                            : ' · zablokováno'
+                                        : ` · volno ${row.volno}/${row.kapacita}`}
+                                </span>
+                                {row.moje_navrh_id && row.moje_stav === 'navrh' ? (
+                                    <button
+                                        type="button"
+                                        className="btn-secondary"
+                                        disabled={servisBusy}
+                                        onClick={() => zrusitServis(row.moje_navrh_id)}
+                                    >
+                                        Zrušit
+                                    </button>
+                                ) : !row.moje_navrh_id && row.volno > 0 ? (
+                                    <button
+                                        type="button"
+                                        className="btn-submit"
+                                        disabled={servisBusy}
+                                        onClick={() => zablokovatServis(row.id)}
+                                    >
+                                        Zablokovat
+                                    </button>
+                                ) : null}
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+            )}
             {error && (
                 <div className="error-banner">
                     <div className="error-content">
@@ -659,13 +752,18 @@ function ShiftCalendar({
                                 )}
                                 <div className="shifts-container">
                                     {renderWorkShifts(workShifts, dateStr)}
-                                    {denVyjezdy.map((navrh) => (
+                                    {denVyjezdy.map((navrh) => {
+                                        const jeServis = navrh.typ === 'servis_zauceni';
+                                        const cilLabel = jeServis
+                                            ? 'Servis Globus'
+                                            : (navrh.prodejna || navrh.prodejna_nazev);
+                                        return (
                                         <div
                                             key={`vyjezd-${navrh.id}`}
-                                            className="shift-item shift-item--vyjezd"
+                                            className={`shift-item shift-item--vyjezd${jeServis ? ' shift-item--vyjezd-servis' : ''}`}
                                             title={canManageVyjezd
-                                                ? `${navrh.user_jmeno} · ${navrh.prodejna_nazev}. Kliknutím směnu potvrdíš.`
-                                                : `${navrh.user_jmeno} · návrh · ${navrh.prodejna_nazev}. Ještě to není v rozpisu.`}
+                                                ? `${navrh.user_jmeno} · ${cilLabel}. Kliknutím směnu potvrdíš.`
+                                                : `${navrh.user_jmeno} · návrh · ${cilLabel}. Ještě to není v rozpisu.`}
                                             onMouseDown={(event) => event.stopPropagation()}
                                             onClick={(event) => {
                                                 event.stopPropagation();
@@ -675,9 +773,13 @@ function ShiftCalendar({
                                             }}
                                         >
                                             <span className="shift-name__text">{navrh.user_jmeno}</span>
-                                            <span className="shift-time">Návrh · {navrh.prodejna}</span>
+                                            <span className="shift-time">
+                                                {jeServis ? 'Zaučování · ' : 'Návrh · '}
+                                                {cilLabel}
+                                            </span>
                                         </div>
-                                    ))}
+                                        );
+                                    })}
                                     {absenceShifts.length > 0 && (
                                         <div className="shifts-absences">
                                             {absenceShifts.map((shift) => {
@@ -752,7 +854,11 @@ function ShiftCalendar({
                         <p><strong>Prodejce:</strong> {vyjezdKPotvrzeni.user_jmeno}</p>
                         <p><strong>Datum:</strong> {formatShiftDate(vyjezdKPotvrzeni)}</p>
                         <p><strong>Prodejna:</strong> {vyjezdKPotvrzeni.prodejna_nazev}</p>
-                        <p>Potvrzení založí pracovní směnu a zruší domácí směnu v ten den.</p>
+                        {vyjezdKPotvrzeni.typ === 'servis_zauceni' ? (
+                            <p>Potvrzení založí směnu na pozici servis (zaučování) a zruší domácí směnu v ten den.</p>
+                        ) : (
+                            <p>Potvrzení založí pracovní směnu a zruší domácí směnu v ten den.</p>
+                        )}
                         {vyjezdError && <p className="confirm-details__note">{vyjezdError}</p>}
                     </div>
                 </Modal>

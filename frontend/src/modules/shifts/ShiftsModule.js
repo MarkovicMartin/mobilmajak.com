@@ -426,7 +426,7 @@ function ShiftsModule() {
                 )}
 
                 {activeView === 'vyjezdy' && canManageShifts && (
-                    <VyjezdPanel month={currentMonth} stores={stores} />
+                    <VyjezdPanel month={currentMonth} stores={stores} user={user} />
                 )}
 
                 {activeView === 'overview' && (

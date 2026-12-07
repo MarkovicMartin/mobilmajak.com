@@ -3,6 +3,7 @@
 Bere sklo a kryt, kde každý model v názvu sedí na existující list.
 Telefony, kabely a vše nejisté zůstávají na seznamu.
 Bez --zapis jen vypíše plán.
+Po úspěšném zápisu do Symplia přepíše prodeje toho kódu. Ruční úpravy ne.
 """
 import os
 import shutil
@@ -20,11 +21,20 @@ from plans.kategorie_zbozi_noc import (
     prodejny_zavrene,
     pust_prodeje_lock,
 )
-from plans.kategorie_zbozi_zarazeni import je_k_zapisu, nacti_katalog, rozhodni
+from plans.kategorie_zbozi_zarazeni import (
+    je_k_zapisu,
+    kody_k_prepisu,
+    nacti_katalog,
+    prepis_zapsane_prodeje,
+    rozhodni,
+)
 
 
 class Command(BaseCommand):
-        help = 'Přesune jisté sklo a kryty z Kategorie zboží do existujícího listu. Ostatní nechá.'
+    help = (
+        'Přesune jisté sklo a kryty z Kategorie zboží do existujícího listu '
+        'a přepíše jejich prodeje. Ostatní nechá.'
+    )
 
     def add_arguments(self, parser):
         parser.add_argument('--zapis', action='store_true', help='Zapsat jisté kategorie do Symplia.')
@@ -68,10 +78,12 @@ class Command(BaseCommand):
         drz_prodeje_lock()
         try:
             vysledek = self._zapis(jiste)
+            radku = prepis_zapsane_prodeje(jiste, kody_k_prepisu(vysledek, jiste))
         finally:
             pust_prodeje_lock()
         self.stdout.write(
-            f"Zapsáno {vysledek['zapsano']}, přeskočeno {vysledek['preskoceno']}.\n"
+            f"Zapsáno {vysledek['zapsano']}, přeskočeno {vysledek['preskoceno']}, "
+            f"prodejů přepsáno {radku}.\n"
         )
 
     def _polozky(self, den):
@@ -116,6 +128,7 @@ class Command(BaseCommand):
         return {
             'zapsano': int(data.get('zapsano') or 0),
             'preskoceno': int(data.get('preskoceno') or 0),
+            'kody': data.get('kody'),
         }
 
 

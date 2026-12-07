@@ -229,6 +229,46 @@ def je_k_zapisu(rozhod: dict) -> bool:
     return rozhod.get('stav') == 'jiste' and rozhod.get('duvod') in ('s', 'p')
 
 
+def prodejni_kategorie(rozhod: dict) -> tuple[str, str, str] | None:
+    """Dva sloupce, podle kterých se plní cíl. Třetí úroveň necháváme prázdnou."""
+    if not je_k_zapisu(rozhod):
+        return None
+    vetev = (VETEV.get(rozhod.get('duvod') or '') or '').split(' / ')
+    if len(vetev) < 2:
+        return None
+    return vetev[0], vetev[1], ''
+
+
+def kody_k_prepisu(data: dict, jiste: list[dict]) -> list[str]:
+    """Kódy, které Symplio zapsalo. Bez seznamu bereme dávku jen když nepadl ani jeden."""
+    kody = data.get('kody') if isinstance(data, dict) else None
+    if isinstance(kody, list):
+        return [str(kod).strip() for kod in kody if str(kod).strip()]
+    zapsano = int((data or {}).get('zapsano') or 0)
+    preskoceno = int((data or {}).get('preskoceno') or 0)
+    if zapsano == len(jiste) and preskoceno == 0 and zapsano > 0:
+        return [row['kod'] for row in jiste if row.get('kod')]
+    return []
+
+
+def prepis_zapsane_prodeje(jiste: list[dict], kody) -> int:
+    """Přepíše prodeje kódů, které stroj právě zařadil. Ostatní nechá na audit."""
+    from .kategorie_zbozi import aktualizuj_kategorii_kodu
+
+    povolene = {str(kod).strip() for kod in (kody or []) if str(kod).strip()}
+    if not povolene:
+        return 0
+    radku = 0
+    for row in jiste:
+        if row.get('kod') not in povolene:
+            continue
+        kat = prodejni_kategorie(row)
+        if not kat:
+            continue
+        radku += aktualizuj_kategorii_kodu(row['kod'], kat[0], kat[1], kat[2])
+    return radku
+
+
 def rozhodni(nazev: str, kod: str = '', katalog=None) -> dict:
     text = _norm(nazev)
     druh = _druh(text, kod)

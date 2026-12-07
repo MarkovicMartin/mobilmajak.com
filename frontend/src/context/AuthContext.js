@@ -39,6 +39,7 @@ export const AuthProvider = ({ children }) => {
                 setUser(null);
             }
         } catch {
+            // Timeout / výpadek API → ukaž login místo nekonečného „Načítání…“
             setUser(null);
         } finally {
             setLoading(false);
