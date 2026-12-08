@@ -30,8 +30,22 @@ urlpatterns = [
     path('ucetni/vykupy/', views.ucetni_vykupy, name='finance-ucetni-vykupy'),
     path('ucetni/vykupy/tabulka/', views.ucetni_vykupy_tabulka, name='finance-ucetni-vykupy-tabulka'),
     path('ucetni/dph/', views.ucetni_dph, name='finance-ucetni-dph'),
+    path('ucetni/prekontace/', views.ucetni_prekontace_seznam, name='finance-ucetni-prekontace'),
+    path(
+        'ucetni/prekontace/<int:polozka_id>/',
+        views.ucetni_prekontace_nahled,
+        name='finance-ucetni-prekontace-nahled',
+    ),
+    path(
+        'ucetni/prekontace/<int:polozka_id>/apply/',
+        views.ucetni_prekontace_apply,
+        name='finance-ucetni-prekontace-apply',
+    ),
     path('dobropisy/', views.dobropisy, name='finance-dobropisy'),
     path('dobropisy/<int:doklad_id>/flexi/', views.dobropis_flexi_retry, name='finance-dobropis-flexi'),
     path('doklady/<int:doklad_id>/zamitnout/', views.doklad_zamitnout, name='finance-doklad-zamitnout'),
     path('doklady/<int:doklad_id>/reprocess-ocr/', views.doklad_reprocess_ocr, name='finance-doklad-reprocess'),
+    path('doklady/<int:doklad_id>/nahled/', views.doklad_nahled_strany, name='finance-doklad-nahled'),
+    path('doklady/<int:doklad_id>/extract-oprava/', views.doklad_extract_oprava, name='finance-doklad-extract-oprava'),
+    path('doklady/<int:doklad_id>/extract-sablony/', views.doklad_extract_sablony, name='finance-doklad-extract-sablony'),
 ]

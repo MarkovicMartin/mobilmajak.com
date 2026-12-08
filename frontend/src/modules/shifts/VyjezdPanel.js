@@ -30,9 +30,24 @@ function VyjezdPanel({ month, stores, user }) {
     const [kapacity, setKapacity] = useState([]);
     const [kapacitaProdejny, setKapacitaProdejny] = useState([]);
     const [kapacitaProdejnaId, setKapacitaProdejnaId] = useState('');
-    const [zaucovatelJmeno, setZaucovatelJmeno] = useState('');
+    const [serieZaucitelu, setSerieZaucitelu] = useState([]);
+    const [zaucovatelId, setZaucovatelId] = useState('');
     const [canManageKapacitu, setCanManageKapacitu] = useState(false);
     const [selectedDates, setSelectedDates] = useState(() => new Set());
+
+    const defaultZaucovatelId = useMemo(
+        () => (user?.id != null ? String(user.id) : ''),
+        [user?.id],
+    );
+
+    const zaucovatelJmeno = useMemo(() => {
+        const row = serieZaucitelu.find((item) => String(item.id) === String(zaucovatelId));
+        if (row?.jmeno) return row.jmeno;
+        if (String(zaucovatelId) === String(user?.id)) {
+            return `${user?.prijmeni || ''} ${user?.jmeno || ''}`.trim();
+        }
+        return '';
+    }, [serieZaucitelu, zaucovatelId, user]);
 
     const canManageKapacituLocal = useMemo(() => {
         if (user?.role === 'ADMIN') return true;
@@ -68,7 +83,9 @@ function VyjezdPanel({ month, stores, user }) {
             setKapacity(payload.polozky || []);
             setKapacitaProdejny(payload.prodejny || []);
             setCanManageKapacitu(Boolean(payload.muze_spravovat));
-            setZaucovatelJmeno(payload.zaucovatel_jmeno || '');
+            setSerieZaucitelu(payload.serie_zaucitelu || []);
+            const preferred = payload.default_zaucovatel_id ?? user?.id;
+            setZaucovatelId((prev) => prev || (preferred != null ? String(preferred) : defaultZaucovatelId));
             if (payload.prodejna_id != null) {
                 setKapacitaProdejnaId(String(payload.prodejna_id));
             }
@@ -77,7 +94,7 @@ function VyjezdPanel({ month, stores, user }) {
             setKapacitaProdejny([]);
             setCanManageKapacitu(false);
         }
-    }, [month, canManageKapacituLocal]);
+    }, [month, canManageKapacituLocal, user?.id, defaultZaucovatelId]);
 
     useEffect(() => {
         load();
@@ -178,10 +195,11 @@ function VyjezdPanel({ month, stores, user }) {
                 datumy: noveDny,
                 kapacita: 1,
                 prodejna_id: kapacitaProdejnaId ? Number(kapacitaProdejnaId) : undefined,
+                zaucovatel_id: zaucovatelId ? Number(zaucovatelId) : undefined,
             });
             setKapacity(payload.polozky || []);
             setKapacitaProdejny(payload.prodejny || kapacitaProdejny);
-            setZaucovatelJmeno(payload.zaucovatel_jmeno || zaucovatelJmeno);
+            if (payload.serie_zaucitelu) setSerieZaucitelu(payload.serie_zaucitelu);
             if (payload.prodejna_id != null) setKapacitaProdejnaId(String(payload.prodejna_id));
             setSelectedDates(new Set());
             const created = payload.vytvoreno || 0;
@@ -257,7 +275,7 @@ function VyjezdPanel({ month, stores, user }) {
                                 <Select
                                     options={kapacitaProdejny.map((s) => ({
                                         value: String(s.id),
-                                        label: `${s.nazev}${s.zaucovatel_jmeno ? ` · ${s.zaucovatel_jmeno}` : ''}`,
+                                        label: s.nazev,
                                     }))}
                                     value={kapacitaProdejnaId}
                                     disabled={busy}
@@ -266,11 +284,24 @@ function VyjezdPanel({ month, stores, user }) {
                                 />
                             </div>
                         )}
-                        {zaucovatelJmeno && (
-                            <p className="vyjezd-kapacita__trainer">
-                                Zaučuje: <strong>{zaucovatelJmeno}</strong>
+                        <div className="vyjezd-kapacita__store">
+                            <Select
+                                options={(serieZaucitelu.length
+                                    ? serieZaucitelu
+                                    : [{ id: user?.id, jmeno: zaucovatelJmeno || 'Já' }]
+                                ).filter((s) => s?.id != null).map((s) => ({
+                                    value: String(s.id),
+                                    label: s.jmeno,
+                                }))}
+                                value={zaucovatelId || defaultZaucovatelId}
+                                disabled={busy}
+                                aria-label="Kdo zaučuje"
+                                onChange={(value) => setZaucovatelId(value)}
+                            />
+                            <p className="vyjezd-kapacita__hint">
+                                Při přidání se předvybere tvé jméno.
                             </p>
-                        )}
+                        </div>
                         <div className="vyjezd-kapacita__calendar">
                             <div className="vyjezd-kapacita__toolbar">
                                 <span>Vybráno nových: {noveDny.length}</span>

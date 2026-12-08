@@ -395,11 +395,13 @@ export const shiftsAPI = {
                 datumy: payload.datumy,
                 kapacita: payload.kapacita || 1,
                 prodejna_id: payload.prodejna_id,
+                zaucovatel_id: payload.zaucovatel_id,
             }
             : {
                 datum: payload.datum || payload,
                 kapacita: payload.kapacita || 1,
                 prodejna_id: payload.prodejna_id,
+                zaucovatel_id: payload.zaucovatel_id,
             };
         const response = await api.post('/shifts/servis-zauceni/kapacity/', body);
         return response.data;

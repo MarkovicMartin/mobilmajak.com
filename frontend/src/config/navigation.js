@@ -163,11 +163,14 @@ export const getRouteLabel = (pathname) => {
         const section = PLANS_SECTIONS.find((s) => s.id === plansIdFromPath(pathname));
         return section?.tabLabel || 'Plány';
     }
-    if (pathname.startsWith('/finance/faktury')) {
-        return 'Finance – Faktury';
+    if (pathname.startsWith('/finance/platby')) {
+        return 'Finance – Platby';
     }
-    if (pathname.startsWith('/finance')) {
-        return 'Finance';
+    if (pathname.startsWith('/finance/ucetni')) {
+        return 'Finance – Účetní';
+    }
+    if (pathname === '/finance' || pathname.startsWith('/finance/')) {
+        return 'Finance – Faktury';
     }
     if (pathname.startsWith('/reklamace')) {
         return 'Reklamace';

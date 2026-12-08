@@ -147,6 +147,7 @@ from .payroll_points_batch import (
 from .prumer_mzdy_override import prumer_override_for_user
 from .vacation_service import (
     _mesic_pocita_deficit,
+    cerpani_deficit_nebo_smeny,
     dovolena_hodin_ze_smeny,
     is_dovolena_eligible,
     pocita_deficit_z_fondu,
@@ -665,8 +666,9 @@ def pol_dok_odmena_body(pol_dok, unikatni_doklady):
 def aggregate_hours_by_user(rok, mesic_cislo, prodejna_id=None):
     """Agregace hodin ze směn – stejná logika jako export.
 
-    Pracovní směny ve státní svátek se do odpracovaných (i brigádnických)
-    hodin počítají 2×. Sloupec svatek_h drží reálné hodiny na svátku (1×).
+    HPP: odpracováno = fyzické hodiny (svátek fond nenavyšuje). 100 % odměna
+    za svátek jde přes `svatek_h` → příplatek v HPP/DPP rozpadu (jako Flexi).
+    Brigádník: u svátku stále 2× do hodinové mzdy (nemá HPP příplatek 100 %).
     """
     svatky_v_mesici = svatky_v_mesici_set(rok, mesic_cislo)
     month_start = date(rok, mesic_cislo, 1)
@@ -703,14 +705,19 @@ def aggregate_hours_by_user(rok, mesic_cislo, prodejna_id=None):
             result[uid]['nemoc_h'] += hodiny
         elif smena.typ_smeny == 'prace':
             je_svatek = smena.datum in svatky_v_mesici
-            hodiny_ucetni = hodiny * 2 if je_svatek else hodiny
-            result[uid]['odpracovano_h'] += hodiny_ucetni
-            if is_brigadnik(smena.user, on_date=month_start):
+            brig = is_brigadnik(smena.user, on_date=month_start)
+            # Brigádník: 2× do sazby/h. HPP: fyzické h + svátek_h pro 100 % příplatek.
+            if brig and je_svatek:
+                hodiny_pro_mzdu = hodiny * 2
+            else:
+                hodiny_pro_mzdu = hodiny
+            result[uid]['odpracovano_h'] += hodiny_pro_mzdu
+            if brig:
                 rezim = (smena.brigadnik_rezim or 'prodejce').strip()
                 if rezim == 'vypomoc':
-                    result[uid]['vypomoc_h'] += hodiny_ucetni
+                    result[uid]['vypomoc_h'] += hodiny_pro_mzdu
                 else:
-                    result[uid]['prodejce_h'] += hodiny_ucetni
+                    result[uid]['prodejce_h'] += hodiny_pro_mzdu
             if je_svatek:
                 result[uid]['svatek_h'] += hodiny
             if smena.datum.weekday() >= 5:
@@ -783,7 +790,8 @@ def build_payroll_row(user, rok, mesic_cislo, hours_map, mesic_date, prodejny_ca
     prescas_h = prescas_hodin(odpracovano, fondu_h)
     deficit_h = _deficit_h_from_hours(uid, rok, mesic_cislo, hours_map, fondu_h) if is_dovolena_eligible(user) else 0.0
     if pocita_deficit_z_fondu(user) and _mesic_pocita_deficit(rok, mesic_cislo):
-        dovolena_h = deficit_h
+        # Proplatit větší z deficitu a označených směn (víkendy / nad fond hodin)
+        dovolena_h = cerpani_deficit_nebo_smeny(deficit_h, dovolena_smeny_h)
     else:
         dovolena_h = dovolena_smeny_h
     override_mesice = prumer_override_for_user(user)

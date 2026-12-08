@@ -69,6 +69,7 @@ def kapacity(request):
         return Response({'error': 'Neplatná kapacita.'}, status=status.HTTP_400_BAD_REQUEST)
 
     prodejna_id = request.data.get('prodejna_id')
+    zaucovatel_id = request.data.get('zaucovatel_id')
     raw_dates = request.data.get('datumy')
     if raw_dates is not None:
         if not isinstance(raw_dates, (list, tuple)) or not raw_dates:
@@ -76,7 +77,11 @@ def kapacity(request):
         try:
             dates = [parse_datum(item) for item in raw_dates]
             result = zaloz_kapacity(
-                request.user, dates, kapacita=kapacita, prodejna_id=prodejna_id,
+                request.user,
+                dates,
+                kapacita=kapacita,
+                prodejna_id=prodejna_id,
+                zaucovatel_id=zaucovatel_id,
             )
         except ServisZauceniChyba as exc:
             return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
@@ -93,7 +98,11 @@ def kapacity(request):
     try:
         datum = parse_datum(request.data.get('datum'))
         row = zaloz_kapacitu(
-            request.user, datum, kapacita=kapacita, prodejna_id=prodejna_id,
+            request.user,
+            datum,
+            kapacita=kapacita,
+            prodejna_id=prodejna_id,
+            zaucovatel_id=zaucovatel_id,
         )
     except ServisZauceniChyba as exc:
         return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)

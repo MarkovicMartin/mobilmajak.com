@@ -23,8 +23,12 @@ from stores.models import Prodejna
 from users.models import WebUser
 
 SERVIS_UROVNE_ZAUCENI = frozenset({'zadna', 'zauceni'})
-# pool_key → kdo zaučuje (username). Vedoucí prodejny to spravuje.
-ZAUCENI_PRODEJNY = {
+# Prodejny, kde se dá otevřít kapacita zaučování.
+ZAUCENI_PRODEJNY = frozenset({'globus', 'zlin'})
+# Série zaučovatelů (výchozí při přidání = přihlášený uživatel).
+SERIE_ZAUCITELU = ('gabriel', 'kovacik', 'markovic')
+# Legacy fallback pro starší kapacity bez vyplněného zaucovatel.
+ZAUCENI_STORE_DEFAULT = {
     'globus': 'gabriel',
     'zlin': 'kovacik',
 }
@@ -37,6 +41,40 @@ class ServisZauceniChyba(Exception):
 def zauceni_stores() -> dict[str, Prodejna]:
     by_key = _stores_by_key()
     return {key: by_key[key] for key in ZAUCENI_PRODEJNY if key in by_key}
+
+
+def serie_zaucitelu() -> list[WebUser]:
+    users = []
+    seen = set()
+    for username in SERIE_ZAUCITELU:
+        user = WebUser.objects.filter(
+            uzivatelske_jmeno__iexact=username,
+            aktivni=True,
+        ).first()
+        if user and user.id not in seen:
+            users.append(user)
+            seen.add(user.id)
+    return users
+
+
+def resolve_zaucovatel(user, zaucovatel_id=None) -> WebUser:
+    """Default = kdo přidává. Jinak někdo ze série (nebo sám)."""
+    if zaucovatel_id in (None, '', 0, '0'):
+        return user
+    try:
+        zid = int(zaucovatel_id)
+    except (TypeError, ValueError) as exc:
+        raise ServisZauceniChyba('Neplatný zaučovatel.') from exc
+    if zid == user.id:
+        return user
+    allowed_ids = {u.id for u in serie_zaucitelu()}
+    allowed_ids.add(user.id)
+    if zid not in allowed_ids:
+        raise ServisZauceniChyba('Zaučovatel musí být ze série zaučování.')
+    found = WebUser.objects.filter(pk=zid, aktivni=True).first()
+    if not found:
+        raise ServisZauceniChyba('Zaučovatel nenalezen.')
+    return found
 
 
 def je_zauceni_store(store) -> bool:
@@ -71,29 +109,41 @@ def muze_blokovat_zauceni(user) -> bool:
     return getattr(user, 'servis_uroven', 'zadna') in SERVIS_UROVNE_ZAUCENI
 
 
-def _zaucovatel_for_store(store) -> WebUser | None:
-    key = store_key_of(store)
-    username = ZAUCENI_PRODEJNY.get(key or '')
+def _zaucovatel_for_slot(row: ServisZauceniKapacita) -> WebUser | None:
+    if row.zaucovatel_id:
+        return row.zaucovatel
+    if row.vytvoril_id:
+        return row.vytvoril
+    key = store_key_of(row.prodejna)
+    username = ZAUCENI_STORE_DEFAULT.get(key or '')
     if username:
-        user = WebUser.objects.filter(
+        return WebUser.objects.filter(
             uzivatelske_jmeno__iexact=username,
             aktivni=True,
         ).first()
-        if user:
-            return user
-    if store.vedouci_user_id:
-        return WebUser.objects.filter(pk=store.vedouci_user_id, aktivni=True).first()
+    if row.prodejna and row.prodejna.vedouci_user_id:
+        return WebUser.objects.filter(pk=row.prodejna.vedouci_user_id, aktivni=True).first()
     return None
 
 
-def _zaucovatel_payload(store) -> dict:
-    user = _zaucovatel_for_store(store)
+def _zaucovatel_payload_user(user: WebUser | None) -> dict:
     if not user:
         return {'zaucovatel_id': None, 'zaucovatel_jmeno': ''}
     return {
         'zaucovatel_id': user.id,
         'zaucovatel_jmeno': _jmeno(user),
     }
+
+
+def _serie_payload(current_user=None) -> list[dict]:
+    rows = []
+    seen = set()
+    for user in serie_zaucitelu():
+        rows.append({'id': user.id, 'jmeno': _jmeno(user)})
+        seen.add(user.id)
+    if current_user and current_user.id not in seen:
+        rows.insert(0, {'id': current_user.id, 'jmeno': _jmeno(current_user)})
+    return rows
 
 
 def _obsazeno_qs(kapacita: ServisZauceniKapacita):
@@ -145,7 +195,7 @@ def _serialize_kapacita(row: ServisZauceniKapacita, *, with_bookings: bool = Tru
         'vytvoril_id': row.vytvoril_id,
         'vytvoril_jmeno': _jmeno(row.vytvoril) if row.vytvoril_id else '',
     }
-    payload.update(_zaucovatel_payload(row.prodejna))
+    payload.update(_zaucovatel_payload_user(_zaucovatel_for_slot(row)))
     return payload
 
 
@@ -188,30 +238,39 @@ def seznam_kapacit(*, od: date | None = None, mesic: date | None = None,
     qs = ServisZauceniKapacita.objects.filter(
         prodejna=store,
         aktivni=True,
-    ).select_related('prodejna', 'vytvoril').order_by('datum')
+    ).select_related('prodejna', 'vytvoril', 'zaucovatel').order_by('datum')
     if mesic is not None:
         qs = qs.filter(datum__year=mesic.year, datum__month=mesic.month)
     elif od is not None:
         qs = qs.filter(datum__gte=od)
-    prodejny = []
-    for s in managed:
-        item = {
+    prodejny = [
+        {
             'id': s.id,
             'nazev': s.nazev,
             'key': store_key_of(s) or '',
         }
-        item.update(_zaucovatel_payload(s))
-        prodejny.append(item)
+        for s in managed
+    ]
+    default_zauc = _zaucovatel_payload_user(user)
     return {
         'polozky': [_serialize_kapacita(row) for row in qs],
         'prodejna_id': store.id,
         'prodejna_nazev': store.nazev,
         'prodejny': prodejny,
-        **_zaucovatel_payload(store),
+        'serie_zaucitelu': _serie_payload(user),
+        'default_zaucovatel_id': default_zauc['zaucovatel_id'],
+        **default_zauc,
     }
 
 
-def zaloz_kapacitu(user, datum: date, kapacita: int = 1, *, prodejna_id=None) -> ServisZauceniKapacita:
+def zaloz_kapacitu(
+    user,
+    datum: date,
+    kapacita: int = 1,
+    *,
+    prodejna_id=None,
+    zaucovatel_id=None,
+) -> ServisZauceniKapacita:
     store = resolve_store(prodejna_id, user=user)
     if not can_manage_kapacitu(user, store):
         raise ServisZauceniChyba('Kapacitu zakládá admin nebo vedoucí prodejny.')
@@ -221,6 +280,7 @@ def zaloz_kapacitu(user, datum: date, kapacita: int = 1, *, prodejna_id=None) ->
         raise ServisZauceniChyba('Nelze založit kapacitu v minulosti.')
     if not store_open_on(store, datum):
         raise ServisZauceniChyba(f'{store.nazev} má ten den zavřeno.')
+    zaucovatel = resolve_zaucovatel(user, zaucovatel_id)
     existing = ServisZauceniKapacita.objects.filter(prodejna=store, datum=datum).first()
     if existing:
         if existing.aktivni:
@@ -228,18 +288,27 @@ def zaloz_kapacitu(user, datum: date, kapacita: int = 1, *, prodejna_id=None) ->
         existing.aktivni = True
         existing.kapacita = kapacita
         existing.vytvoril = user
-        existing.save(update_fields=['aktivni', 'kapacita', 'vytvoril', 'upraveno'])
+        existing.zaucovatel = zaucovatel
+        existing.save(update_fields=['aktivni', 'kapacita', 'vytvoril', 'zaucovatel', 'upraveno'])
         return existing
     return ServisZauceniKapacita.objects.create(
         datum=datum,
         prodejna=store,
         kapacita=kapacita,
         vytvoril=user,
+        zaucovatel=zaucovatel,
         aktivni=True,
     )
 
 
-def zaloz_kapacity(user, dates: list[date], kapacita: int = 1, *, prodejna_id=None) -> dict:
+def zaloz_kapacity(
+    user,
+    dates: list[date],
+    kapacita: int = 1,
+    *,
+    prodejna_id=None,
+    zaucovatel_id=None,
+) -> dict:
     """Vícenásobné založení. Už aktivní dny přeskočí."""
     if not dates:
         raise ServisZauceniChyba('Vyber aspoň jeden den.')
@@ -255,7 +324,13 @@ def zaloz_kapacity(user, dates: list[date], kapacita: int = 1, *, prodejna_id=No
             if existing:
                 skipped.append(day.isoformat())
                 continue
-            created.append(zaloz_kapacitu(user, day, kapacita=kapacita, prodejna_id=store.id))
+            created.append(zaloz_kapacitu(
+                user,
+                day,
+                kapacita=kapacita,
+                prodejna_id=store.id,
+                zaucovatel_id=zaucovatel_id,
+            ))
         except ServisZauceniChyba as exc:
             chyby.append({'datum': day.isoformat(), 'error': str(exc)})
     return {
@@ -312,7 +387,7 @@ def seznam_volnych(user) -> dict:
                 ),
             )
         )
-        .select_related('prodejna')
+        .select_related('prodejna', 'zaucovatel', 'vytvoril')
         .order_by('datum', 'prodejna_id')
     )
     moje = {
@@ -344,7 +419,7 @@ def seznam_volnych(user) -> dict:
             'mesic': f'{row.datum.year:04d}-{row.datum.month:02d}',
             'mesic_nazev': mesic_nazev(row.datum.year, row.datum.month),
         }
-        item.update(_zaucovatel_payload(row.prodejna))
+        item.update(_zaucovatel_payload_user(_zaucovatel_for_slot(row)))
         polozky.append(item)
     return {'polozky': polozky, 'muze_blokovat': True}
 

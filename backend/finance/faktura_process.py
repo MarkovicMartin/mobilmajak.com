@@ -102,6 +102,10 @@ def process_doklad_ocr(
         return doklad
 
     extracted, raw_text, meta = extract_faktura_from_file(path)
+    from .extract_train import aplikuj_sablony_na_extracted
+    train_fields = aplikuj_sablony_na_extracted(doklad, extracted)
+    if train_fields:
+        meta = {**(meta or {}), 'extract_sablony': train_fields}
     ocr_payload = {
         'meta': meta,
         'extracted': extracted.to_dict(),
@@ -110,7 +114,7 @@ def process_doklad_ocr(
     _apply_extracted(
         doklad, extracted,
         overwrite_empty=overwrite_empty,
-        refresh_amounts=refresh_amounts,
+        refresh_amounts=refresh_amounts or bool(train_fields),
     )
 
     polozka = doklad.naklad_polozka

@@ -199,7 +199,7 @@ function ShiftForm({ user, onClose, onSuccess, initialDatum = '', editShift = nu
 
     useEffect(() => {
         if (formData.typ_smeny === 'dovolena') {
-            setFormData((prev) => ({ ...prev, cas_od: '08:00', cas_do: '16:00' }));
+            setFormData((prev) => ({ ...prev, cas_od: '08:00', cas_do: '20:00' }));
         }
     }, [formData.typ_smeny]);
 

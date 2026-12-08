@@ -277,3 +277,50 @@ class FioKategorizacniPravidlo(models.Model):
         ordering = ['-id']
         verbose_name = 'Fio kategorizační pravidlo'
         verbose_name_plural = 'Fio kategorizační pravidla'
+
+
+class FinanceExtractSablona(models.Model):
+    """Ruční oprava vyčítání: oblast na stránce FA pro daného dodavatele."""
+
+    POLE_ZAKLAD = 'castka_bez_dph'
+    POLE_DPH = 'dph_castka'
+    POLE_CELKEM = 'castka_celkem'
+    POLE_CISLO = 'cislo_faktury'
+    POLE_VS = 'vs'
+    POLE_DATUM = 'datum_vystaveni'
+    POLE_CHOICES = [
+        (POLE_ZAKLAD, 'Základ bez DPH'),
+        (POLE_DPH, 'DPH'),
+        (POLE_CELKEM, 'Celkem'),
+        (POLE_CISLO, 'Číslo faktury'),
+        (POLE_VS, 'VS'),
+        (POLE_DATUM, 'Datum vystavení'),
+    ]
+
+    dodavatel_ico = models.CharField(max_length=20, blank=True, default='', db_index=True)
+    dodavatel_nazev = models.CharField(max_length=200, blank=True, default='')
+    pole = models.CharField(max_length=32, choices=POLE_CHOICES, db_index=True)
+    strana = models.PositiveSmallIntegerField(default=1)
+    # Relativní bbox stránky (0–1): levý horní roh + šířka/výška.
+    x = models.DecimalField(max_digits=8, decimal_places=5)
+    y = models.DecimalField(max_digits=8, decimal_places=5)
+    w = models.DecimalField(max_digits=8, decimal_places=5)
+    h = models.DecimalField(max_digits=8, decimal_places=5)
+    hodnota_priklad = models.CharField(max_length=64, blank=True, default='')
+    zdroj_doklad = models.ForeignKey(
+        FinanceDoklad, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='extract_sablony',
+    )
+    aktivni = models.BooleanField(default=True)
+    vytvoril_user_id = models.IntegerField(null=True, blank=True)
+    vytvoreno = SafeDateTimeField(auto_now_add=True)
+    upraveno = SafeDateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'finance_extract_sablona'
+        ordering = ['-id']
+        verbose_name = 'Šablona vyčítání FA'
+        verbose_name_plural = 'Šablony vyčítání FA'
+        indexes = [
+            models.Index(fields=['dodavatel_ico', 'pole', 'aktivni']),
+        ]

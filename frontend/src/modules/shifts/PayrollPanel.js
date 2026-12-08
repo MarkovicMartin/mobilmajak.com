@@ -12,7 +12,7 @@ import SymplioDocLink from '../../components/SymplioDocLink';
 import { ADMIN_ADJUSTMENT_EVENT } from './adminAdjustmentSync';
 import './PayrollPanel.css';
 
-const CACHE_PREFIX = 'payroll-overview-v7';
+const CACHE_PREFIX = 'payroll-overview-v8';
 const CURRENT_MONTH_STALE_MS = 5 * 60 * 1000;
 const RETURNS_CACHE_PREFIX = 'payroll-returns-v1';
 const RETURNS_STALE_MS = 10 * 60 * 1000;
@@ -325,6 +325,13 @@ function PayrollPanel({ month, onExport }) {
     );
     const soucetDppHruba = useMemo(
         () => rows.reduce((s, r) => s + (Number(r.hpp_dpp?.dpp_hruba) || 0), 0),
+        [rows],
+    );
+    const soucetKVyplate = useMemo(
+        () => rows.reduce((s, r) => {
+            if (r.is_brigadnik) return s + (Number(r.celkem_body) || 0);
+            return s + (Number(r.hpp_dpp?.soucet_cista) || 0);
+        }, 0),
         [rows],
     );
 
@@ -1113,6 +1120,11 @@ function PayrollPanel({ month, onExport }) {
             max: 'strop 25,00 h',
             nula: 'bez DPP',
         }[split.dpp_zaokrouhleni];
+        const sazba = Number(split.priplatek_sazba_h) || 134.4;
+        const sazbaTxt = sazba.toLocaleString('cs-CZ', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+        });
         const lines = [
             ['Cíl (čistá z výplaty)', formatKc(split.cil_cista)],
             ['HPP hrubá', formatKc(split.hpp_hruba)],
@@ -1122,23 +1134,23 @@ function PayrollPanel({ month, onExport }) {
                 : '—'],
             ['DPP hrubá', formatKc(split.dpp_hruba)],
             ['DPP čistá', formatKc(split.dpp_cista)],
-            ['Součet čisté', formatKc(split.soucet_cista)],
+            ['K výplatě (dobírka)', formatKc(split.soucet_cista)],
         ];
         if (Number(split.vikend_h) > 0) {
             lines.push([
-                `Příplatek víkend 10 % × 134,40 Kč/h (${formatNumber(split.vikend_h)} h)`,
+                `Příplatek víkend 10 % × ${sazbaTxt} Kč/h (${formatNumber(split.vikend_h)} h)`,
                 formatKc(split.vikend_priplatek_hruba),
             ]);
         }
         if (Number(split.svatek_h) > 0) {
             lines.push([
-                `Příplatek svátek 100 % × 134,40 Kč/h (${formatNumber(split.svatek_h)} h)`,
+                `Příplatek svátek 100 % × ${sazbaTxt} Kč/h (${formatNumber(split.svatek_h)} h)`,
                 formatKc(split.svatek_priplatek_hruba),
             ]);
         }
         if (Number(split.prescas_h) > 0) {
             lines.push([
-                `Příplatek přesčas 25 % × 134,40 Kč/h (${formatNumber(split.prescas_h)} h)`,
+                `Příplatek přesčas 25 % × ${sazbaTxt} Kč/h (${formatNumber(split.prescas_h)} h)`,
                 formatKc(split.prescas_priplatek_hruba),
             ]);
         }
@@ -1150,13 +1162,12 @@ function PayrollPanel({ month, onExport }) {
             <div className="payroll-detail-section">
                 <h4>Rozpad HPP / DPP</h4>
                 <p className="payroll-detail-hint">
-                    Bodový výpočet se nemění. Čistá se rozdělí na min. HPP
-                    (22 400 Kč + příplatky 134,40 Kč/h nahoru: víkend 10 %,
-                    svátek 100 %, přesčas 25 %) a DPP do 11 999 Kč hrubého
-                    (hodiny × 479,96 Kč/h po 15 min; zbytek na HPP, nahoru
-                    jen když odvod ze zbytku je větší než mezera do čtvrthodiny).
-                    Zálohová daň z úhrnu HPP+DPP, základ na celé 100 Kč nahoru,
-                    sleva 2 570 jednou. SP/ZP jen z HPP, na celé Kč nahoru.
+                    K výplatě (dobírka) = součet čisté HPP+DPP — srovnatelné s Flexi.
+                    Odpracováno jsou fyzické hodiny; svátek nenavyšuje fond, jen
+                    100 % příplatek z PP průměru. Min. HPP 22 400 Kč + příplatky
+                    (víkend 10 %, svátek 100 %, přesčas 25 %) a DPP do 11 999 Kč
+                    (× 479,96 Kč/h po 15 min). Zálohová daň z úhrnu, sleva 2 570;
+                    SP/ZP jen z HPP.
                 </p>
                 <div className="payroll-breakdown payroll-breakdown-souhrn">
                     {lines.map(([label, value]) => (
@@ -1880,6 +1891,7 @@ function PayrollPanel({ month, onExport }) {
                             <th>Celkem</th>
                             <th>HPP hrubá</th>
                             <th>DPP hrubá</th>
+                            <th title="Součet čisté HPP+DPP = Flexi dobírka">K výplatě</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -1906,7 +1918,15 @@ function PayrollPanel({ month, onExport }) {
                                                 </span>
                                             )}
                                         </td>
-                                        <td>{formatNumber(row.odpracovano_h)}</td>
+                                        <td
+                                            title={
+                                                Number(row.svatek_h) > 0
+                                                    ? `Fyzické hodiny (svátek ${formatNumber(row.svatek_h)} h → 100 % příplatek)`
+                                                    : undefined
+                                            }
+                                        >
+                                            {formatNumber(row.odpracovano_h)}
+                                        </td>
                                         <td
                                             title={
                                                 row.is_brigadnik
@@ -1950,16 +1970,24 @@ function PayrollPanel({ month, onExport }) {
                                             className="col-celkem"
                                             title={row.is_brigadnik ? undefined : `čistá ${formatKc(row.hpp_dpp?.dpp_cista)}`}
                                         >
-                                                                            {row.is_brigadnik ? '—' : (
+                                            {row.is_brigadnik ? '—' : (
                                                 row.hpp_dpp?.dpp_hodiny != null
                                                     ? `${formatKc(row.hpp_dpp?.dpp_hruba)} (${Number(row.hpp_dpp.dpp_hodiny).toLocaleString('cs-CZ', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} h)`
                                                     : formatKc(row.hpp_dpp?.dpp_hruba)
                                             )}
                                         </td>
+                                        <td
+                                            className="col-celkem"
+                                            title="K výplatě = dobírka ve Flexi"
+                                        >
+                                            {row.is_brigadnik
+                                                ? formatPoints(row.celkem_body)
+                                                : formatKc(row.hpp_dpp?.soucet_cista)}
+                                        </td>
                                     </tr>
                                     {isOpen && (
                                         <tr className="detail-row">
-                                            <td colSpan={8}>
+                                            <td colSpan={9}>
                                                 <div className="payroll-detail-full">
                                     {renderBrigadnikSouhrn(row)}
                                     {renderMzdaSouhrn(row)}
@@ -1967,7 +1995,8 @@ function PayrollPanel({ month, onExport }) {
                                     {row.dovolena_smeny_h > 0 && row.dovolena_smeny_h !== row.dovolena_h && (
                                         <p className="payroll-detail-hint">
                                             Směny dovolené ve výpisu: {formatNumber(row.dovolena_smeny_h)} h
-                                            {' '}(proplácen deficit fondu {formatNumber(row.dovolena_h)} h
+                                            {' '}(propláceno {formatNumber(row.dovolena_h)} h
+                                            {' '}– max deficit / směny
                                             {row.prumer_fixni_h > 0
                                                 ? `, průměr ${formatPoints(row.prumer_fixni_h)} bodů/h`
                                                 : ''}
@@ -1986,10 +2015,11 @@ function PayrollPanel({ month, onExport }) {
                     {rows.length > 0 && (
                         <tfoot>
                             <tr className="payroll-tfoot">
-                                <td colSpan={5} className="tfoot-label">Součet bodů</td>
+                                <td colSpan={5} className="tfoot-label">Součet</td>
                                 <td className="col-celkem"><strong>{formatPoints(soucetBodu)}</strong></td>
                                 <td className="col-celkem">{formatKc(soucetHppHruba)}</td>
                                 <td className="col-celkem">{formatKc(soucetDppHruba)}</td>
+                                <td className="col-celkem"><strong>{formatKc(soucetKVyplate)}</strong></td>
                             </tr>
                         </tfoot>
                     )}

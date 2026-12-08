@@ -75,15 +75,16 @@ class VacationServiceTests(TestCase):
             typ_smeny=typ,
         )
 
-    def test_dovolena_8h_workday(self):
+    def test_dovolena_12h_workday(self):
         smena = self._make_smena(date(2026, 6, 3))  # středa
+        self.assertEqual(DOVOLENA_HODINY_ZA_DEN, 12)
         self.assertEqual(dovolena_hodin_ze_smeny(smena), DOVOLENA_HODINY_ZA_DEN)
 
-    def test_dovolena_8h_weekend(self):
+    def test_dovolena_12h_weekend(self):
         smena = self._make_smena(date(2026, 6, 6))  # sobota
         self.assertEqual(dovolena_hodin_ze_smeny(smena), DOVOLENA_HODINY_ZA_DEN)
 
-    def test_dovolena_8h_holiday(self):
+    def test_dovolena_12h_holiday(self):
         smena = self._make_smena(date(2026, 5, 1))  # svátek práce
         self.assertEqual(dovolena_hodin_ze_smeny(smena), DOVOLENA_HODINY_ZA_DEN)
 
@@ -125,9 +126,10 @@ class VacationServiceTests(TestCase):
             id=9013, uzivatelske_jmeno='test_carry', jmeno='Carry', prijmeni='Test',
             heslo='x', role='PRODEJCE', aktivni=True, prodejna_id=self.prodejna.id,
         )
+        # 10 × 12 h = 120 h → zbývá 40 h (strop převodu)
         workdays_2025 = []
         d = date(2025, 1, 1)
-        while len(workdays_2025) < 15:
+        while len(workdays_2025) < 10:
             if is_pracovni_den(d):
                 workdays_2025.append(d)
             d += timedelta(days=1)
@@ -311,8 +313,8 @@ class VacationServiceTests(TestCase):
         stav = dovolena_stav(user, 2026, referencni_datum=date(2026, 7, 1))
         self.assertEqual(stav['odeceno_deficit_h'], deficit)
 
-    def test_dovolena_v_cervnu_nekrati_navic(self):
-        """Od 6/2026 se z fondu odečítá jen deficit – směny dovolené jen ve výpisu."""
+    def test_dovolena_v_cervnu_max_deficit_nebo_smeny(self):
+        """Od 6/2026 čerpání = max(deficit, směny); při větším deficitu se směny nedvojí."""
         user = WebUser.objects.create(
             id=9030, uzivatelske_jmeno='test_junvac', jmeno='Jun', prijmeni='Vac',
             heslo='x', role='PRODEJCE', aktivni=True, prodejna_id=self.prodejna.id,
@@ -333,12 +335,47 @@ class VacationServiceTests(TestCase):
         deficit = deficit_mesic_pro_dovolenou(user.id, 2026, 6)
         self.assertEqual(deficit, round(fond_cerven - 8, 2))
         stav = dovolena_stav(user, 2026, referencni_datum=date(2026, 7, 1))
-        self.assertEqual(stav['cerpano_smeny_h'], 16.0)
+        self.assertEqual(stav['cerpano_smeny_h'], 2 * DOVOLENA_HODINY_ZA_DEN)
         self.assertEqual(stav['odeceno_deficit_h'], deficit)
-        self.assertEqual(stav['cerpano_h'], deficit)
+        self.assertEqual(stav['cerpano_h'], deficit)  # deficit > směny
         row = mesicni_cerpani_dovolene(user.id, 2026, 6, user=user, referencni_datum=date(2026, 7, 1))
-        self.assertEqual(row['dovolena_smeny_h'], 16.0)
+        self.assertEqual(row['dovolena_smeny_h'], 2 * DOVOLENA_HODINY_ZA_DEN)
         self.assertEqual(row['cerpano_h'], deficit)
+
+    def test_dovolena_bez_deficitu_cerpa_smeny(self):
+        """Bez deficitu (fond splněn) se čerpá celá označená dovolená – i víkend / nad fond."""
+        from datetime import timedelta
+        user = WebUser.objects.create(
+            id=9033, uzivatelske_jmeno='test_nodef', jmeno='No', prijmeni='Deficit',
+            heslo='x', role='PRODEJCE', aktivni=True, prodejna_id=self.prodejna.id,
+        )
+        rok, mesic = 2026, 6
+        fond = fondu_hodin_mesic(rok, mesic)
+        # Naplň pracovní fond (po 8 h) – přeskoč víkendy
+        odpracovano = 0.0
+        den = date(rok, mesic, 1)
+        while odpracovano < fond:
+            if den.weekday() < 5:
+                Smena.objects.create(
+                    user=user, prodejna=self.prodejna, datum=den,
+                    cas_od=time(8, 0), cas_do=time(16, 0), typ_smeny='prace',
+                )
+                odpracovano += 8.0
+            den += timedelta(days=1)
+        # Sobota – dovolená nad rámec fondu (deficit 0)
+        sobota = date(2026, 6, 6)  # 6.6.2026 je sobota
+        self.assertEqual(sobota.weekday(), 5)
+        Smena.objects.create(
+            user=user, prodejna=self.prodejna, datum=sobota,
+            cas_od=time(8, 0), cas_do=time(16, 0), typ_smeny='dovolena',
+        )
+        self.assertEqual(deficit_mesic_pro_dovolenou(user.id, rok, mesic), 0.0)
+        stav = dovolena_stav(user, rok, referencni_datum=date(2026, 7, 1))
+        self.assertEqual(stav['cerpano_smeny_h'], DOVOLENA_HODINY_ZA_DEN)
+        self.assertEqual(stav['odeceno_deficit_h'], 0.0)
+        self.assertEqual(stav['cerpano_h'], DOVOLENA_HODINY_ZA_DEN)
+        row = mesicni_cerpani_dovolene(user.id, rok, mesic, user=user, referencni_datum=date(2026, 7, 1))
+        self.assertEqual(row['cerpano_h'], DOVOLENA_HODINY_ZA_DEN)
 
     def test_leden_kveten_2026_z_manualniho_importu(self):
         """Leden–květen 2026: čerpání ze směn ne, jen korekce z manuálního importu."""
@@ -386,8 +423,8 @@ class VacationServiceTests(TestCase):
         self.assertTrue(pocita_deficit_z_fondu(user))
         self.assertFalse(cerpana_ze_smen_dovolena(user))
 
-    def test_backoffice_prodejce_deficit_ne_smeny(self):
-        """Backoffice prodejce – od 6/2026 jen deficit, směny dovolené jen ve výpisu."""
+    def test_backoffice_prodejce_max_deficit_nebo_smeny(self):
+        """Backoffice prodejce – od 6/2026 max(deficit, směny); bez práce vyhraje deficit."""
         user = WebUser.objects.create(
             id=9025, uzivatelske_jmeno='test_bo', jmeno='Back', prijmeni='Office',
             heslo='x', role='PRODEJCE', aktivni=True, prodejna_id=None,
@@ -401,7 +438,7 @@ class VacationServiceTests(TestCase):
         self.assertEqual(stav['cerpano_smeny_h'], DOVOLENA_HODINY_ZA_DEN)
         fond_cerven = fondu_hodin_mesic(2027, 6)
         self.assertEqual(stav['odeceno_deficit_h'], fond_cerven)
-        self.assertEqual(stav['cerpano_h'], fond_cerven)
+        self.assertEqual(stav['cerpano_h'], fond_cerven)  # deficit > 8 h směn
 
     def test_admin_dovolena_jen_ze_smen(self):
         user = WebUser.objects.create(
@@ -439,9 +476,9 @@ class VacationServiceTests(TestCase):
         stav = dovolena_stav(user, 2026, referencni_datum=date(2026, 7, 15))
         self.assertEqual(stav['fond_h'], 160.0)
         self.assertEqual(stav['korekce_cerpano_h'], 40.0)
-        self.assertEqual(stav['cerpano_smeny_h'], 16.0)
-        self.assertEqual(stav['cerpano_h'], 56.0)
-        self.assertEqual(stav['zbyva_h'], 104.0)
+        self.assertEqual(stav['cerpano_smeny_h'], 2 * DOVOLENA_HODINY_ZA_DEN)
+        self.assertEqual(stav['cerpano_h'], 40.0 + 2 * DOVOLENA_HODINY_ZA_DEN)
+        self.assertEqual(stav['zbyva_h'], 160.0 - (40.0 + 2 * DOVOLENA_HODINY_ZA_DEN))
 
     def test_vacation_overview_queryset_includes_admin(self):
         from users.exclusions import vacation_overview_users_queryset
@@ -596,7 +633,7 @@ class PayrollComputationTests(TestCase):
         )
 
     def test_build_payroll_row_dovolena_z_deficitu_fondu(self):
-        """Proplácí se celý deficit fondu, ne jen hodiny ze směn dovolené."""
+        """Při větším deficitu než směnách se proplácí deficit (max)."""
         fond = fondu_hodin_mesic(2026, 6)
         odpracovano = 120.0
         deficit = round(fond - odpracovano, 2)
@@ -621,6 +658,31 @@ class PayrollComputationTests(TestCase):
         self.assertNotEqual(row['dovolena_h'], dovolena_smeny)
         expected_body = float(
             dovolena_body_vypocet(self.user, deficit, Decimal(str(row['prumer_fixni_h'])))
+        )
+        self.assertEqual(row['dovolena_body'], expected_body)
+
+    def test_build_payroll_row_dovolena_smeny_nad_deficit(self):
+        """Bez deficitu (fond splněn) se proplácí celé označené směny dovolené."""
+        fond = fondu_hodin_mesic(2026, 6)
+        dovolena_smeny = 24.0
+        row = build_payroll_row(
+            self.user, 2026, 6,
+            {self.user.id: {
+                'odpracovano_h': fond,
+                'dovolena_h': dovolena_smeny,
+                'nemoc_h': 0,
+                'svatek_h': 0,
+            }},
+            date(2026, 6, 1),
+            {self.prodejna.id: 'Test2'},
+            fond,
+            {}, {}, {},
+            prumer_cache={},
+        )
+        self.assertEqual(row['deficit_h'], 0.0)
+        self.assertEqual(row['dovolena_h'], dovolena_smeny)
+        expected_body = float(
+            dovolena_body_vypocet(self.user, dovolena_smeny, Decimal(str(row['prumer_fixni_h'])))
         )
         self.assertEqual(row['dovolena_body'], expected_body)
 

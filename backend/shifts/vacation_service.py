@@ -3,13 +3,14 @@ from datetime import date
 
 from users.mzda_utils import is_brigadnik
 
-from .labor_hours import HODINY_NA_PRACOVNI_DEN, fondu_hodin_mesic
+from .labor_hours import fondu_hodin_mesic
 from .models import Smena
 from .czech_holidays import get_ceske_svatky
 
 DOVOLENA_ROCNI_FOND = 160
 DOVOLENA_PREVOD_MAX = 40
-DOVOLENA_HODINY_ZA_DEN = HODINY_NA_PRACOVNI_DEN
+# Prodejci mají 12h směny – 1 den dovolené = 12 h (fond měsíční práce zůstává 8 h/prac. den).
+DOVOLENA_HODINY_ZA_DEN = 12
 DOVOLENA_DEFICIT_OD_ROK = 2026
 DOVOLENA_DEFICIT_OD_MESIC = 6
 
@@ -26,7 +27,7 @@ def is_dovolena_admin_user(user):
 
 
 def cerpana_ze_smen_dovolena(user):
-    """True jen u adminů – ostatní mají čerpání z deficitu (od 6/2026) nebo korekce/sync."""
+    """True jen u adminů – čerpání výhradně ze směn dovolená (bez deficitu)."""
     return is_dovolena_admin_user(user)
 
 
@@ -37,7 +38,8 @@ def is_dovolena_overview_user(user):
 
 def pocita_deficit_z_fondu(user):
     """
-    Prodejci na prodejně – čerpání z nesplněného měsíčního fondu (přesčas se nezapočítává).
+    Prodejci – čerpání max(deficit měsíčního fondu, směny dovolené).
+    Deficit se odečte automaticky; označená dovolená i bez deficitu / nad fond hodin.
     Admin – výjimka, čerpá jen ze směn dovolená (cerpana_ze_smen_dovolena).
     """
     if not is_dovolena_eligible(user):
@@ -45,6 +47,11 @@ def pocita_deficit_z_fondu(user):
     if getattr(user, 'role', None) == 'ADMIN':
         return False
     return True
+
+
+def cerpani_deficit_nebo_smeny(deficit_h, smeny_h):
+    """Čerpání v měsíci: větší z deficitu a označených směn dovolené (bez dvojitého odečtu)."""
+    return round(max(float(deficit_h or 0), float(smeny_h or 0)), 2)
 
 
 def _svatky_set(rok):
@@ -60,7 +67,7 @@ def is_pracovni_den(datum, svatky_set=None):
 
 
 def dovolena_hodin_ze_smeny(smena, svatky=None):
-    """Každý kalendářní den označený jako dovolená = 8 h (provoz 7 dní v týdnu)."""
+    """Každý kalendářní den označený jako dovolená = 12 h (provoz 7 dní v týdnu)."""
     if smena.typ_smeny != 'dovolena':
         return 0.0
     return float(DOVOLENA_HODINY_ZA_DEN)
@@ -208,7 +215,7 @@ def deficit_mesic_pro_dovolenou(user_id, rok, mesic_cislo, user=None, hours_cach
 
 
 def deficit_fondu_rok(user_id, rok, user=None, referencni_datum=None, hours_cache=None):
-    """Součet deficitů z ukončených měsíců v daném roce."""
+    """Součet deficitů z ukončených měsíců v daném roce (jen info / odeceno_deficit_h)."""
     if user is not None and not pocita_deficit_z_fondu(user):
         return 0.0
     if referencni_datum is None:
@@ -225,10 +232,60 @@ def deficit_fondu_rok(user_id, rok, user=None, referencni_datum=None, hours_cach
     return round(celkem, 2)
 
 
+def cerpano_mesic_deficit_nebo_smeny(
+    user_id, rok, mesic_cislo, user=None, referencni_datum=None, hours_cache=None, ignorovat_smena_id=None,
+):
+    """
+    Čerpání prodejce v měsíci (od 6/2026):
+    - ukončený měsíc: max(deficit, směny dovolené),
+    - probíhající/budoucí: směny dovolené (deficit až po konci měsíce).
+    """
+    if user is not None and not pocita_deficit_z_fondu(user):
+        return 0.0
+    if not _mesic_po_nastupu(user_id, rok, mesic_cislo):
+        return 0.0
+    if not _mesic_pocita_deficit(rok, mesic_cislo):
+        return 0.0
+    smeny_h = cerpana_dovolena_mesic(user_id, rok, mesic_cislo, hours_cache=hours_cache)
+    if ignorovat_smena_id:
+        try:
+            smena = Smena.objects.get(pk=ignorovat_smena_id)
+        except Smena.DoesNotExist:
+            smena = None
+        if (
+            smena
+            and smena.user_id == user_id
+            and smena.typ_smeny == 'dovolena'
+            and smena.aktivni
+            and smena.datum.year == rok
+            and smena.datum.month == mesic_cislo
+        ):
+            smeny_h = round(max(0.0, smeny_h - dovolena_hodin_ze_smeny(smena)), 2)
+    if _mesic_ukoncen(rok, mesic_cislo, referencni_datum):
+        deficit_h = deficit_mesic_hodin(user_id, rok, mesic_cislo, hours_cache=hours_cache)
+        return cerpani_deficit_nebo_smeny(deficit_h, smeny_h)
+    return round(smeny_h, 2)
+
+
+def cerpano_deficit_smeny_rok(
+    user_id, rok, user=None, referencni_datum=None, hours_cache=None, ignorovat_smena_id=None,
+):
+    """Součet měsíčního max(deficit, směny) od cutoffu deficitu."""
+    if user is not None and not pocita_deficit_z_fondu(user):
+        return 0.0
+    celkem = 0.0
+    for mesic in range(1, 13):
+        celkem += cerpano_mesic_deficit_nebo_smeny(
+            user_id, rok, mesic, user=user, referencni_datum=referencni_datum,
+            hours_cache=hours_cache, ignorovat_smena_id=ignorovat_smena_id,
+        )
+    return round(celkem, 2)
+
+
 def celkove_cerpano_rok(user_id, rok, user=None, ignorovat_smena_id=None, referencni_datum=None, hours_cache=None):
     """
     Čerpání vypočtené ze směn/deficitů (bez manuálního importu v korekci):
-    - prodejci (od 6/2026): jen deficit ukončených měsíců od června,
+    - prodejci (od 6/2026): max(deficit, směny dovolené) po měsících,
     - prodejci (leden–květen 2026): 0 – baseline je v dovolena_korekce_cerpano_h,
     - prodejci (rok < 2026): směny dovolené,
     - admin (od 6/2026): ruční směny dovolená od června (baseline v korekci),
@@ -241,8 +298,9 @@ def celkove_cerpano_rok(user_id, rok, user=None, ignorovat_smena_id=None, refere
         if rok < DOVOLENA_DEFICIT_OD_ROK:
             cerpano = cerpana_dovolena_rok(user_id, rok, ignorovat_smena_id=ignorovat_smena_id)
         else:
-            cerpano = deficit_fondu_rok(
-                user_id, rok, user=user, referencni_datum=referencni_datum, hours_cache=hours_cache,
+            cerpano = cerpano_deficit_smeny_rok(
+                user_id, rok, user=user, referencni_datum=referencni_datum,
+                hours_cache=hours_cache, ignorovat_smena_id=ignorovat_smena_id,
             )
     elif is_dovolena_admin_user(user) and rok >= DOVOLENA_DEFICIT_OD_ROK:
         cerpano = cerpana_dovolena_od_mesice(
@@ -316,7 +374,9 @@ def dovolena_stav(user, rok=None, hours_cache=None, referencni_datum=None):
             odeceno_deficit = deficit_fondu_rok(
                 user.id, rok, user=user, referencni_datum=referencni_datum, hours_cache=hours_cache,
             )
-            cerpano_zdroj = odeceno_deficit
+            cerpano_zdroj = cerpano_deficit_smeny_rok(
+                user.id, rok, user=user, referencni_datum=referencni_datum, hours_cache=hours_cache,
+            )
     elif is_dovolena_admin_user(user) and rok >= DOVOLENA_DEFICIT_OD_ROK:
         odeceno_deficit = 0.0
         cerpano_zdroj = cerpana_dovolena_od_mesice(user.id, rok, DOVOLENA_DEFICIT_OD_MESIC)
@@ -355,14 +415,15 @@ def validate_dovolena_kapacita(user, datum, typ_smeny, ignorovat_smena_id=None, 
         zbyva = max(0.0, fond - cerpano)
         return (
             f'Překročen fond dovolené pro rok {rok}. '
-            f'Zbývá {zbyva:.0f} h (fond {fond:.0f} h, čerpáno {cerpano:.0f} h vč. deficitu fondu).'
+            f'Zbývá {zbyva:.0f} h (fond {fond:.0f} h, čerpáno {cerpano:.0f} h '
+            f'vč. deficitu / směn dovolené).'
         )
     return None
 
 
-def normalize_dovolena_casy(datum, cas_od='08:00', cas_do='16:00'):
-    """Pro dovolenou vždy 8h – bez ohledu na den v týdnu."""
-    return '08:00', '16:00'
+def normalize_dovolena_casy(datum, cas_od='08:00', cas_do='20:00'):
+    """Pro dovolenou/nemoc vždy 12 h – bez ohledu na den v týdnu."""
+    return '08:00', '20:00'
 
 
 def _reference_month_for_prumer(rok, referencni_datum=None):
@@ -389,7 +450,7 @@ def cerpana_dovolena_mesic(user_id, rok, mesic_cislo, hours_cache=None):
 
 def mesicni_cerpani_dovolene(user_id, rok, mesic_cislo, user=None, referencni_datum=None, hours_cache=None):
     """
-    Čerpání fondu v měsíci – od 6/2026 jen deficit; leden–květen 2026 z manuálního importu.
+    Čerpání fondu v měsíci – od 6/2026 max(deficit, směny); leden–květen 2026 z manuálního importu.
     """
     if user is None:
         from users.models import WebUser
@@ -414,7 +475,11 @@ def mesicni_cerpani_dovolene(user_id, rok, mesic_cislo, user=None, referencni_da
     deficit_odeceno = round(deficit_h, 2) if ukoncen and pocita_deficit else 0.0
     if z_fondu:
         if pocita_deficit:
-            cerpano_h = deficit_odeceno
+            if ukoncen:
+                cerpano_h = cerpani_deficit_nebo_smeny(deficit_odeceno, smeny_h)
+            else:
+                # Probíhající měsíc: označená dovolená už čerpá; deficit až po konci
+                cerpano_h = smeny_h
         elif ukoncen and _cerpani_ze_smen_v_mesici(rok, mesic_cislo):
             cerpano_h = smeny_h
         else:

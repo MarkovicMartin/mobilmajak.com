@@ -621,8 +621,14 @@ function VacationPanel({ user }) {
                             </table>
                         </div>
                         {mesice.some((m) => m.deficit_predikce_h > 0) && (
-                            <p className="vacation-footnote">* Předpokládaný deficit – odečte se po skončení měsíce</p>
+                            <p className="vacation-footnote">
+                                * Předpokládaný deficit – po skončení měsíce se čerpá max(deficit, směny dovolené)
+                            </p>
                         )}
+                        <p className="vacation-footnote">
+                            Čerpání = větší z deficitu měsíčního fondu a označených směn dovolené
+                            (označená dovolená i bez deficitu / nad fond hodin).
+                        </p>
 
                         {isAdmin && (
                             <VacationAdminSection

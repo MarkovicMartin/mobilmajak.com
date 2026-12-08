@@ -242,18 +242,65 @@ class FlexiClient:
 
     def update_record(self, evidence: str, record_id: str | int, fields: dict) -> None:
         """Úprava existujícího řádku. Nemění primární účet ani nezakládá nový doklad."""
+        self.put_evidence(evidence, [{'id': str(record_id), **fields}])
+
+    def get_evidence(
+        self,
+        evidence: str,
+        *,
+        expr: str = '',
+        detail: str = 'full',
+        limit: int = 0,
+        includes: str | None = None,
+        extra_params: dict | None = None,
+    ) -> list[dict]:
+        """GET evidence, volitelně s filtrem `(expr)`."""
         evidence_name = (evidence or '').strip('/')
-        url = self._url(self._company_path(f'{evidence_name}.json'))
-        body = {'winstrom': {evidence_name: {'id': str(record_id), **fields}}}
+        if not evidence_name:
+            return []
+        expression = (expr or '').strip()
+        suffix = f'{evidence_name}/({quote(expression, safe="")}).json' if expression else f'{evidence_name}.json'
+        url = self._url(self._company_path(suffix))
+        params: dict[str, Any] = {'detail': detail, 'limit': limit}
+        if includes:
+            params['includes'] = includes
+        if extra_params:
+            params.update(extra_params)
         try:
-            resp = self.session.put(url, json=body, timeout=60)
+            resp = self.session.get(url, params=params, timeout=60)
         except requests.RequestException as exc:
-            raise FlexiError(f'Flexi úprava selhala: {exc}') from exc
+            raise FlexiError(f'Flexi čtení selhalo: {exc}') from exc
+        if resp.status_code >= 400:
+            raise FlexiError(
+                f'Flexi čtení HTTP {resp.status_code}: {resp.text[:400]}',
+                status_code=resp.status_code,
+            )
+        try:
+            items = (resp.json().get('winstrom') or {}).get(evidence_name) or []
+        except ValueError as exc:
+            raise FlexiError('Flexi čtení nevrátilo JSON') from exc
+        if isinstance(items, dict):
+            items = [items]
+        return [row for row in items if isinstance(row, dict)]
+
+    def put_evidence(self, evidence: str, records: list[dict]) -> dict:
+        """PUT/POST záznamů do evidence. Vrací winstrom odpověď."""
+        evidence_name = (evidence or '').strip('/')
+        if not evidence_name:
+            raise FlexiError('Chybí název evidence')
+        if not records:
+            return {'success': 'true', 'stats': {'created': '0', 'updated': '0', 'failed': '0'}}
+        url = self._url(self._company_path(f'{evidence_name}.json'))
+        body = {'winstrom': {'@version': '1.0', evidence_name: records}}
+        try:
+            resp = self.session.put(url, json=body, timeout=90)
+        except requests.RequestException as exc:
+            raise FlexiError(f'Flexi zápis selhal: {exc}') from exc
         try:
             data = resp.json()
         except ValueError as exc:
             raise FlexiError(
-                f'Flexi úprava HTTP {resp.status_code}: {resp.text[:400]}',
+                f'Flexi zápis HTTP {resp.status_code}: {resp.text[:400]}',
                 status_code=resp.status_code,
             ) from exc
         winstrom = data.get('winstrom') or {}
@@ -261,9 +308,10 @@ class FlexiClient:
         if resp.status_code not in (200, 201) or not success:
             message = winstrom.get('message') or resp.text[:400]
             raise FlexiError(
-                f'Flexi úprava HTTP {resp.status_code}: {message}',
+                f'Flexi zápis HTTP {resp.status_code}: {message}',
                 status_code=resp.status_code,
             )
+        return winstrom
 
     def _faktura_kod(self, faktura_id: str) -> str:
         url = self._url(self._company_path(f'faktura-prijata/{faktura_id}.json'))

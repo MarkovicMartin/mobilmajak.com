@@ -4,11 +4,25 @@ import FinanceZdrojFilter from './FinanceZdrojFilter';
 import FinanceDropZone from './FinanceDropZone';
 import FinanceDokladSummary from './FinanceDokladSummary';
 import FinanceDokladEditForm from './FinanceDokladEditForm';
+import FinanceKontrolaPanel from './FinanceKontrolaPanel';
 import { movementLabel, zdrojMeta } from './financeUtils';
 import FinanceSpotrebaVolba, { jeSpotrebaText } from './FinanceSpotrebaVolba';
 import './FinanceFakturyPanel.css';
 
 const sameStore = (a, b) => a != null && b != null && String(a) === String(b);
+
+const FILTERS_USER = [
+    { id: 'doplnit', label: 'K doplnění' },
+    { id: 'hotovo', label: 'Hotové' },
+    { id: 'vse', label: 'Všechny FA' },
+];
+
+const FILTERS_ADMIN = [
+    { id: 'doplnit', label: 'K doplnění' },
+    { id: 'kontrola', label: 'Ke kontrole' },
+    { id: 'hotovo', label: 'Hotové' },
+    { id: 'vse', label: 'Všechny FA' },
+];
 
 const formatCurrency = (value) => {
     const n = Number(value) || 0;
@@ -23,15 +37,23 @@ const formatCurrency = (value) => {
 const stavLabel = (stav) => {
     if (stav === 'zamitnuto') return 'Zamítnuto – upravte a uložte znovu';
     if (stav === 'ceka_na_ocr') return 'Čeká na vyčtení';
+    if (stav === 'schvaleno') return 'Schváleno';
+    if (stav === 'odeslano_flexi') return 'Ve Flexi';
+    if (stav === 'sparovana') return 'Spárována';
+    if (stav === 'ke_kontrole' || stav === 'nova') return 'Čeká na schválení';
     return 'Čeká na schválení';
 };
 
-const FinanceFakturyPanel = ({ intro }) => {
+const FinanceFakturyPanel = ({ intro, isAdmin = false, initialFilter = 'doplnit' }) => {
+    const filters = isAdmin ? FILTERS_ADMIN : FILTERS_USER;
+    const safeInitial = filters.some((f) => f.id === initialFilter) ? initialFilter : 'doplnit';
+    const [view, setView] = useState(safeInitial);
     const [items, setItems] = useState([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
     const [message, setMessage] = useState('');
     const [uploadingId, setUploadingId] = useState(null);
+    const [orphanUploading, setOrphanUploading] = useState(false);
     const [savingId, setSavingId] = useState(null);
     const [replacingId, setReplacingId] = useState(null);
     const [forms, setForms] = useState({});
@@ -43,8 +65,17 @@ const FinanceFakturyPanel = ({ intro }) => {
     const [pocetVse, setPocetVse] = useState(0);
     /** Nahrané faktury k opravě, dokud je neschválí admin. */
     const [nahrane, setNahrane] = useState([]);
+    /** Hotové / všechny FA. */
+    const [doklady, setDoklady] = useState([]);
 
-    const load = useCallback(async () => {
+    useEffect(() => {
+        const allowed = isAdmin
+            ? ['doplnit', 'kontrola', 'hotovo', 'vse']
+            : ['doplnit', 'hotovo', 'vse'];
+        if (allowed.includes(initialFilter)) setView(initialFilter);
+    }, [initialFilter, isAdmin]);
+
+    const loadDoplnit = useCallback(async () => {
         setLoading(true);
         setError('');
         try {
@@ -52,7 +83,7 @@ const FinanceFakturyPanel = ({ intro }) => {
             if (prodejnaParam !== undefined) params.prodejna_id = prodejnaParam;
             const [data, uploaded] = await Promise.all([
                 financeAPI.getCekaNaFakturu(params),
-                financeAPI.getDoklady(),
+                financeAPI.getDoklady({ stav: 'k_oprave' }),
             ]);
             if (Array.isArray(data)) {
                 setItems(data);
@@ -74,6 +105,29 @@ const FinanceFakturyPanel = ({ intro }) => {
         }
     }, [prodejnaParam]);
 
+    const loadDoklady = useCallback(async (stav) => {
+        setLoading(true);
+        setError('');
+        try {
+            const rows = await financeAPI.getDoklady({ stav });
+            setDoklady(Array.isArray(rows) ? rows : []);
+        } catch (e) {
+            setError(e.response?.data?.error || e.message || 'Chyba načítání');
+        } finally {
+            setLoading(false);
+        }
+    }, []);
+
+    const load = useCallback(() => {
+        if (view === 'kontrola') {
+            setLoading(false);
+            return Promise.resolve();
+        }
+        if (view === 'hotovo') return loadDoklady('hotovo');
+        if (view === 'vse') return loadDoklady('vse');
+        return loadDoplnit();
+    }, [view, loadDoplnit, loadDoklady]);
+
     useEffect(() => {
         load();
     }, [load]);
@@ -93,6 +147,17 @@ const FinanceFakturyPanel = ({ intro }) => {
         }
         return rows;
     }, [nahrane, filterZdroj, vybrana]);
+
+    const dokladyFiltered = useMemo(() => {
+        let rows = doklady;
+        if (vybrana !== 'all' && Array.isArray(prodejny)) {
+            rows = rows.filter((d) => sameStore(d.naklad_polozka?.prodejna_id, vybrana));
+        }
+        if (filterZdroj) {
+            rows = rows.filter((d) => (d.naklad_polozka?.zdroj || '') === filterZdroj);
+        }
+        return rows;
+    }, [doklady, filterZdroj, vybrana, prodejny]);
 
     const hintDefaults = (p) => {
         const h = p.faktura_hint;
@@ -143,6 +208,29 @@ const FinanceFakturyPanel = ({ intro }) => {
             setMessage(e.response?.data?.error || 'Nahrání selhalo');
         } finally {
             setUploadingId(null);
+        }
+    };
+
+    const uploadOrphan = async (file) => {
+        if (!file) return;
+        setOrphanUploading(true);
+        setMessage('');
+        setError('');
+        try {
+            const result = await financeAPI.uploadDoklad({ file });
+            const d = result?.doklad;
+            if (d?.prirazeno_automaticky) {
+                setMessage(`Nahráno a automaticky přiřazeno (VS ${d.vs || '–'}).`);
+            } else if (d?.ceka_na_platbu) {
+                setMessage(`Nahráno. Čeká na platbu (VS ${d.vs || 'zatím nevyčten'}).`);
+            } else {
+                setMessage('Faktura nahrána.');
+            }
+            setView('kontrola');
+        } catch (e) {
+            setError(e.response?.data?.error || e.message || 'Nahrání selhalo');
+        } finally {
+            setOrphanUploading(false);
         }
     };
 
@@ -204,7 +292,9 @@ const FinanceFakturyPanel = ({ intro }) => {
                     </span>
                     {p.zdroj && <span className={`finance-badge ${src.badgeClass}`}>{src.label}</span>}
                     {p.datum && <span>{p.datum}</span>}
-                    {p.castka != null && <strong>{formatCurrency(p.castka)}</strong>}
+                    {(d.castka_celkem != null || p.castka != null) && (
+                        <strong>{formatCurrency(d.castka_celkem ?? p.castka)}</strong>
+                    )}
                     {editable && !d.flexi_id && (
                         <button
                             type="button"
@@ -219,7 +309,7 @@ const FinanceFakturyPanel = ({ intro }) => {
                     )}
                 </div>
                 <p className="finance-faktury-card__text">
-                    {p.id ? movementLabel(p) : 'Faktura bez vazby na výdej'}
+                    {p.id ? movementLabel(p) : (d.dodavatel_nazev || 'Faktura bez vazby na výdej')}
                 </p>
                 {d.stav === 'zamitnuto' && duvod && (
                     <p className="finance-faktury-card__parsed finance-faktury-card__parsed--warn">{duvod}</p>
@@ -343,7 +433,7 @@ const FinanceFakturyPanel = ({ intro }) => {
         );
     };
 
-    const empty = !loading && waiting.length === 0 && nahraneFiltered.length === 0;
+    const emptyDoplnit = !loading && waiting.length === 0 && nahraneFiltered.length === 0;
     const jinde = Array.isArray(prodejny)
         ? prodejny.filter((store) => !sameStore(store.id, vybrana) && (store.pocet || 0) > 0)
         : [];
@@ -351,82 +441,133 @@ const FinanceFakturyPanel = ({ intro }) => {
     return (
         <section className="finance-faktury-panel">
             {intro && <p className="finance-faktury-panel__intro">{intro}</p>}
-            <p className="finance-faktury-panel__hint">
-                Výdej z pokladny se sem dostane během dne (import ze Symplio cca každých
-                30&nbsp;min mezi 8:30–21:00). Prodejna je podle pokladny, kde byl výběr.
-            </p>
-            {Array.isArray(prodejny) && prodejny.length > 1 && (
-                <div className="finance-faktury-stores" role="group" aria-label="Prodejna">
-                    {prodejny.map((store) => {
-                        const active = sameStore(vybrana, store.id);
-                        const tags = [
-                            store.je_domaci ? 'domácí' : '',
-                            store.je_aktualni_smena && !store.je_domaci ? 'směna' : '',
-                        ].filter(Boolean);
-                        return (
-                            <button
-                                key={store.id}
-                                type="button"
-                                className={`finance-filter-chip${active ? ' active' : ''}`}
-                                onClick={() => setProdejnaParam(store.id)}
-                            >
-                                {store.nazev}
-                                {tags.length > 0 && (
-                                    <span className="finance-faktury-store-tag">{tags.join(', ')}</span>
-                                )}
-                                <span className="finance-filter-chip__count">{store.pocet ?? 0}</span>
-                            </button>
-                        );
-                    })}
+
+            <div className="finance-faktury-views" role="tablist" aria-label="Pohled faktur">
+                {filters.map((f) => (
                     <button
+                        key={f.id}
                         type="button"
-                        className={`finance-filter-chip${vybrana === 'all' ? ' active' : ''}`}
-                        onClick={() => setProdejnaParam('all')}
+                        role="tab"
+                        aria-selected={view === f.id}
+                        className={`finance-filter-chip${view === f.id ? ' active' : ''}`}
+                        onClick={() => setView(f.id)}
                     >
-                        Všechny chybějící
-                        <span className="finance-filter-chip__count">{pocetVse}</span>
+                        {f.label}
                     </button>
+                ))}
+            </div>
+
+            {isAdmin && view !== 'kontrola' && (
+                <div className="finance-faktury-orphan">
+                    <FinanceDropZone
+                        disabled={orphanUploading}
+                        label={orphanUploading
+                            ? 'Nahrávám…'
+                            : 'Přidat FA ještě bez platby / pokladny (OCR → ke kontrole → Flexi)'}
+                        onFile={uploadOrphan}
+                    />
                 </div>
             )}
-            {loading && <p>Načítám…</p>}
-            {error && <p className="finance-faktury-error">{error}</p>}
-            {message && <p className="finance-faktury-message">{message}</p>}
-            {!loading && prodejny == null && (items.length > 0 || nahrane.length > 0) && (
-                <FinanceZdrojFilter
-                    value={filterZdroj}
-                    onChange={setFilterZdroj}
-                    items={[
-                        ...items,
-                        ...nahrane.map((d) => d.naklad_polozka).filter(Boolean),
-                    ]}
-                />
-            )}
-            {empty && (
-                <p className="finance-faktury-empty">
-                    {vybrana === 'all' || !Array.isArray(prodejny)
-                        ? 'Žádné výdaje nečekají na fakturu.'
-                        : 'Na této prodejně nic nečeká na fakturu.'}
-                    {vybrana !== 'all' && jinde.length > 0 && (
-                        <> Chybějící faktury jsou na {jinde.map((store) => store.nazev).join(', ')}.</>
+
+            {view === 'kontrola' && isAdmin ? (
+                <FinanceKontrolaPanel />
+            ) : (
+                <>
+                    {view === 'doplnit' && (
+                        <p className="finance-faktury-panel__hint">
+                            Výdej z pokladny se sem dostane během dne (import ze Symplio cca každých
+                            30&nbsp;min mezi 8:30–21:00). Prodejna je podle pokladny, kde byl výběr.
+                        </p>
                     )}
-                </p>
-            )}
-            {!loading && nahraneFiltered.length > 0 && (
-                <div className="finance-faktury-list">
-                    <h3 className="finance-faktury-section-title">Nahrané faktury</h3>
-                    <p className="finance-faktury-panel__hint">
-                        Údaje i soubor můžete opravit, dokud fakturu neschválí admin.
-                    </p>
-                    {nahraneFiltered.map((d) => renderUploaded(d))}
-                </div>
-            )}
-            {!loading && waiting.length > 0 && (
-                <div className="finance-faktury-list">
-                    {nahraneFiltered.length > 0 && (
-                        <h3 className="finance-faktury-section-title">Čeká na fakturu</h3>
+                    {view === 'doplnit' && Array.isArray(prodejny) && prodejny.length > 1 && (
+                        <div className="finance-faktury-stores" role="group" aria-label="Prodejna">
+                            {prodejny.map((store) => {
+                                const active = sameStore(vybrana, store.id);
+                                const tags = [
+                                    store.je_domaci ? 'domácí' : '',
+                                    store.je_aktualni_smena && !store.je_domaci ? 'směna' : '',
+                                ].filter(Boolean);
+                                return (
+                                    <button
+                                        key={store.id}
+                                        type="button"
+                                        className={`finance-filter-chip${active ? ' active' : ''}`}
+                                        onClick={() => setProdejnaParam(store.id)}
+                                    >
+                                        {store.nazev}
+                                        {tags.length > 0 && (
+                                            <span className="finance-faktury-store-tag">{tags.join(', ')}</span>
+                                        )}
+                                        <span className="finance-filter-chip__count">{store.pocet ?? 0}</span>
+                                    </button>
+                                );
+                            })}
+                            <button
+                                type="button"
+                                className={`finance-filter-chip${vybrana === 'all' ? ' active' : ''}`}
+                                onClick={() => setProdejnaParam('all')}
+                            >
+                                Všechny chybějící
+                                <span className="finance-filter-chip__count">{pocetVse}</span>
+                            </button>
+                        </div>
                     )}
-                    {waiting.map((p) => renderCard(p))}
-                </div>
+                    {loading && <p>Načítám…</p>}
+                    {error && <p className="finance-faktury-error">{error}</p>}
+                    {message && <p className="finance-faktury-message">{message}</p>}
+
+                    {view === 'doplnit' && !loading && prodejny == null && (items.length > 0 || nahrane.length > 0) && (
+                        <FinanceZdrojFilter
+                            value={filterZdroj}
+                            onChange={setFilterZdroj}
+                            items={[
+                                ...items,
+                                ...nahrane.map((d) => d.naklad_polozka).filter(Boolean),
+                            ]}
+                        />
+                    )}
+
+                    {view === 'doplnit' && emptyDoplnit && (
+                        <p className="finance-faktury-empty">
+                            {vybrana === 'all' || !Array.isArray(prodejny)
+                                ? 'Žádné výdaje nečekají na fakturu.'
+                                : 'Na této prodejně nic nečeká na fakturu.'}
+                            {vybrana !== 'all' && jinde.length > 0 && (
+                                <> Chybějící faktury jsou na {jinde.map((store) => store.nazev).join(', ')}.</>
+                            )}
+                        </p>
+                    )}
+
+                    {view === 'doplnit' && !loading && nahraneFiltered.length > 0 && (
+                        <div className="finance-faktury-list">
+                            <h3 className="finance-faktury-section-title">Nahrané faktury</h3>
+                            <p className="finance-faktury-panel__hint">
+                                Údaje i soubor můžete opravit, dokud fakturu neschválí admin.
+                            </p>
+                            {nahraneFiltered.map((d) => renderUploaded(d))}
+                        </div>
+                    )}
+                    {view === 'doplnit' && !loading && waiting.length > 0 && (
+                        <div className="finance-faktury-list">
+                            {nahraneFiltered.length > 0 && (
+                                <h3 className="finance-faktury-section-title">Čeká na fakturu</h3>
+                            )}
+                            {waiting.map((p) => renderCard(p))}
+                        </div>
+                    )}
+
+                    {(view === 'hotovo' || view === 'vse') && !loading && (
+                        <div className="finance-faktury-list">
+                            {dokladyFiltered.length === 0 ? (
+                                <p className="finance-faktury-empty">
+                                    {view === 'hotovo' ? 'Žádné hotové faktury.' : 'Žádné faktury.'}
+                                </p>
+                            ) : (
+                                dokladyFiltered.map((d) => renderUploaded(d))
+                            )}
+                        </div>
+                    )}
+                </>
             )}
         </section>
     );

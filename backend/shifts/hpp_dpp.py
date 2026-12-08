@@ -1,8 +1,10 @@
 """Rozpad čisté výplaty na HPP a DPP (doporučení pro admina).
 
 Cílová částka (`celkem_body`) je to, co má zaměstnanec dostat čistého.
-HPP drží minimální mzdu + příplatky z 134,40 Kč/h (víkend 10 %, svátek 100 %,
-přesčas 25 %, zaokrouhlení nahoru). Zbytek na DPP do 11 999 Kč hrubého (hodiny × 479,96 Kč/h po 15 min;
+HPP drží minimální mzdu + zákonné příplatky z pracovněprávního průměru
+(víkend 10 %, svátek 100 %, přesčas 25 %, zaokrouhlení nahoru).
+Fallback sazby 134,40 Kč/h, když průměr ještě není (nový člověk / málo dat).
+Zbytek na DPP do 11 999 Kč hrubého (hodiny × 479,96 Kč/h po 15 min;
 zbytek na HPP, nahoru jen když odvod ze zbytku > mezera do čtvrthodiny).
 
 Odvody podle výplatního lístku: SP/ZP jen z HPP (na celé Kč nahoru),
@@ -20,6 +22,7 @@ DPP_SAZBA_H = Decimal('479.96')
 DPP_KROK_H = Decimal('0.25')
 DPP_HODINY_MAX = Decimal('25')
 HPP_GROSS_MIN = Decimal('22400')
+# Fallback, když chybí PP průměr (nový poměr / málo odpracovaných dní).
 PRIPLATEK_SAZBA_H = Decimal('134.4')
 WEEKEND_SURCHARGE_RATE = Decimal('0.10')
 HOLIDAY_SURCHARGE_RATE = Decimal('1.00')
@@ -189,33 +192,51 @@ def quantize_dpp_hours(ideal_kc):
     }
 
 
-def priplatek_kc(hours, rate):
-    """Příplatek v celých Kč nahoru: 134,40 Kč/h × hodiny × sazba."""
+def resolve_priplatek_sazba_h(prumer_h=None, fondu_h=None):
+    """
+    Základ příplatků = pracovněprávní hodinový průměr (app: průměr výplaty/h
+    za 3 předchozí měsíce, stejně jako u dovolené). Nesmí klesnout pod
+    hodinovou minimální mzdu (22400 / fond). Bez průměru → fallback 134,40.
+    """
+    fond = _dec(fondu_h) if fondu_h not in (None, '') else Decimal('160')
+    if fond <= 0:
+        fond = Decimal('160')
+    floor = (HPP_GROSS_MIN / fond).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+    raw = _dec(prumer_h)
+    if raw <= 0:
+        raw = PRIPLATEK_SAZBA_H
+    return max(raw, floor)
+
+
+def priplatek_kc(hours, rate, sazba_h=None):
+    """Příplatek v celých Kč nahoru: průměr Kč/h × hodiny × sazba (10/25/100 %)."""
     if _dec(hours) <= 0:
         return Decimal('0')
-    return _ceil_kc(PRIPLATEK_SAZBA_H * _dec(hours) * rate)
+    # None = legacy unit testy / volání bez průměru → pevný fallback 134,40
+    sazba = PRIPLATEK_SAZBA_H if sazba_h is None else resolve_priplatek_sazba_h(sazba_h)
+    return _ceil_kc(sazba * _dec(hours) * rate)
 
 
-def vikend_priplatek_hruba(vikend_h):
-    """10 % z 134,40 Kč/h za hodiny so/ne."""
-    return priplatek_kc(vikend_h, WEEKEND_SURCHARGE_RATE)
+def vikend_priplatek_hruba(vikend_h, sazba_h=None):
+    """10 % průměrného (nebo fallback) výdělku za hodiny so/ne."""
+    return priplatek_kc(vikend_h, WEEKEND_SURCHARGE_RATE, sazba_h=sazba_h)
 
 
-def svatek_priplatek_hruba(svatek_h):
-    """100 % z 134,40 Kč/h za odpracovaný svátek."""
-    return priplatek_kc(svatek_h, HOLIDAY_SURCHARGE_RATE)
+def svatek_priplatek_hruba(svatek_h, sazba_h=None):
+    """100 % průměrného výdělku za odpracovaný svátek."""
+    return priplatek_kc(svatek_h, HOLIDAY_SURCHARGE_RATE, sazba_h=sazba_h)
 
 
-def prescas_priplatek_hruba(prescas_h):
-    """25 % z 134,40 Kč/h za přesčas."""
-    return priplatek_kc(prescas_h, OVERTIME_SURCHARGE_RATE)
+def prescas_priplatek_hruba(prescas_h, sazba_h=None):
+    """25 % průměrného výdělku za přesčas."""
+    return priplatek_kc(prescas_h, OVERTIME_SURCHARGE_RATE, sazba_h=sazba_h)
 
 
-def hpp_minimum_hruba(vikend_h=0, svatek_h=0, prescas_h=0):
-    """Minimální hrubá HPP: 22 400 + příplatky z 134,40 Kč/h."""
-    vikend = vikend_priplatek_hruba(vikend_h)
-    svatek = svatek_priplatek_hruba(svatek_h)
-    prescas = prescas_priplatek_hruba(prescas_h)
+def hpp_minimum_hruba(vikend_h=0, svatek_h=0, prescas_h=0, sazba_h=None):
+    """Minimální hrubá HPP: 22 400 + příplatky z PP průměru / fallback."""
+    vikend = vikend_priplatek_hruba(vikend_h, sazba_h=sazba_h)
+    svatek = svatek_priplatek_hruba(svatek_h, sazba_h=sazba_h)
+    prescas = prescas_priplatek_hruba(prescas_h, sazba_h=sazba_h)
     return HPP_GROSS_MIN + vikend + svatek + prescas, vikend, svatek, prescas
 
 
@@ -284,7 +305,12 @@ def _dpp_hour_fields(q=None):
 def _split_dict(
     combo, vikend_priplatek, svatek_priplatek, prescas_priplatek,
     vikend_h, svatek_h, prescas_h, rezim, target, warnings=None, dpp_q=None,
+    priplatek_sazba_h=None,
 ):
+    sazba = (
+        PRIPLATEK_SAZBA_H if priplatek_sazba_h is None
+        else resolve_priplatek_sazba_h(priplatek_sazba_h)
+    )
     return {
         'rezim': rezim,
         'cil_cista': int(target),
@@ -294,7 +320,7 @@ def _split_dict(
         'vikend_priplatek_hruba': int(vikend_priplatek),
         'svatek_priplatek_hruba': int(svatek_priplatek),
         'prescas_priplatek_hruba': int(prescas_priplatek),
-        'priplatek_sazba_h': float(PRIPLATEK_SAZBA_H),
+        'priplatek_sazba_h': float(sazba),
         'hpp_hruba_min': int(HPP_GROSS_MIN),
         'dpp_hruba_max': int(DPP_GROSS_MAX),
         'zaklad_dane': int(combo['zaklad_dane']),
@@ -315,27 +341,35 @@ def _split_dict(
     }
 
 
-def _priplatky(vikend_h, svatek_h, prescas_h):
+def _priplatky(vikend_h, svatek_h, prescas_h, sazba_h=None):
     return (
-        vikend_priplatek_hruba(vikend_h),
-        svatek_priplatek_hruba(svatek_h),
-        prescas_priplatek_hruba(prescas_h),
+        vikend_priplatek_hruba(vikend_h, sazba_h=sazba_h),
+        svatek_priplatek_hruba(svatek_h, sazba_h=sazba_h),
+        prescas_priplatek_hruba(prescas_h, sazba_h=sazba_h),
     )
 
 
-def recommend_hpp_dpp(target_net, odpracovano_h=0, vikend_h=0, svatek_h=0, prescas_h=0):
+def recommend_hpp_dpp(
+    target_net, odpracovano_h=0, vikend_h=0, svatek_h=0, prescas_h=0,
+    priplatek_sazba_h=None, fondu_h=None,
+):
     """Nejefektivnější rozpad cílové čisté na HPP + DPP (kombinovaná zálohová daň)."""
     target = _kc(target_net)
-    vikend_p, svatek_p, prescas_p = _priplatky(vikend_h, svatek_h, prescas_h)
+    sazba = None if priplatek_sazba_h is None else resolve_priplatek_sazba_h(
+        priplatek_sazba_h, fondu_h=fondu_h,
+    )
+    vikend_p, svatek_p, prescas_p = _priplatky(
+        vikend_h, svatek_h, prescas_h, sazba_h=sazba,
+    )
     if target <= 0:
         return _split_dict(
             odvody_kombinovane(0, 0), Decimal('0'), Decimal('0'), Decimal('0'),
             vikend_h, svatek_h, prescas_h, REZIM_POD_MINIMEM, target,
-            dpp_q=quantize_dpp_hours(0),
+            dpp_q=quantize_dpp_hours(0), priplatek_sazba_h=sazba,
         )
 
     hpp_min_hruba, vikend_p, svatek_p, prescas_p = hpp_minimum_hruba(
-        vikend_h, svatek_h, prescas_h,
+        vikend_h, svatek_h, prescas_h, sazba_h=sazba,
     )
     net_min = odvody_kombinovane(hpp_min_hruba, 0)['cista']
     net_min_max_dpp = odvody_kombinovane(hpp_min_hruba, DPP_GROSS_MAX)['cista']
@@ -347,6 +381,7 @@ def recommend_hpp_dpp(target_net, odpracovano_h=0, vikend_h=0, svatek_h=0, presc
         return _split_dict(
             combo, vikend_p, svatek_p, prescas_p, vikend_h, svatek_h, prescas_h,
             REZIM_POD_MINIMEM, target, warnings, dpp_q=quantize_dpp_hours(0),
+            priplatek_sazba_h=sazba,
         )
 
     if target <= net_min_max_dpp:
@@ -359,7 +394,7 @@ def recommend_hpp_dpp(target_net, odpracovano_h=0, vikend_h=0, svatek_h=0, presc
             combo = odvody_kombinovane(hpp_g, dpp_g)
         return _split_dict(
             combo, vikend_p, svatek_p, prescas_p, vikend_h, svatek_h, prescas_h,
-            REZIM_MIN_HPP, target, dpp_q=q,
+            REZIM_MIN_HPP, target, dpp_q=q, priplatek_sazba_h=sazba,
         )
 
     q = quantize_dpp_hours(DPP_GROSS_MAX)
@@ -367,7 +402,7 @@ def recommend_hpp_dpp(target_net, odpracovano_h=0, vikend_h=0, svatek_h=0, presc
     combo = odvody_kombinovane(max(hpp_g, hpp_min_hruba), DPP_GROSS_MAX)
     return _split_dict(
         combo, vikend_p, svatek_p, prescas_p, vikend_h, svatek_h, prescas_h,
-        REZIM_MAX_DPP, target, dpp_q=q,
+        REZIM_MAX_DPP, target, dpp_q=q, priplatek_sazba_h=sazba,
     )
 
 
@@ -429,11 +464,15 @@ def attach_hpp_dpp_to_row(row):
     if row.get('is_brigadnik'):
         row['hpp_dpp'] = None
         return row
+    # PP průměr = stejné okno jako průměr dovolené (3 předchozí měsíce)
+    prumer = row.get('prumer_dovolena_h') or row.get('prumer_fixni_h') or 0
     row['hpp_dpp'] = recommend_hpp_dpp(
         row.get('celkem_body') or 0,
         odpracovano_h=row.get('odpracovano_h') or 0,
         vikend_h=row.get('vikend_h') or 0,
         svatek_h=row.get('svatek_h') or 0,
         prescas_h=row.get('prescas_h') or 0,
+        priplatek_sazba_h=prumer,
+        fondu_h=row.get('fondu_h'),
     )
     return row

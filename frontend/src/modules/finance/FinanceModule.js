@@ -7,8 +7,8 @@ import './FinanceModule.css';
 import FinanceDobropisyPanel from './FinanceDobropisyPanel';
 import FinanceFakturyPanel from './FinanceFakturyPanel';
 import FinancePrehledPanel from './FinancePrehledPanel';
-import FinanceKontrolaPanel from './FinanceKontrolaPanel';
 import FinanceUzaverkaPanel from './FinanceUzaverkaPanel';
+import FinancePrekontacePanel from './FinancePrekontacePanel';
 import FinanceDokladUpload from './FinanceDokladUpload';
 import FinanceZdrojFilter from './FinanceZdrojFilter';
 import FinancePravidloDialog from './FinancePravidloDialog';
@@ -33,20 +33,55 @@ const DPH_BADGE_LABELS = {
 };
 
 const FINANCE_TABS = [
-    { id: 'k-zarazeni', label: 'K zařazení', to: '/finance', end: true },
-    { id: 'prehled', label: 'Přehled', to: '/finance/prehled' },
-    { id: 'kontrola', label: 'Kontrola FA', to: '/finance/kontrola' },
-    { id: 'faktury', label: 'Faktury', to: '/finance/faktury' },
-    { id: 'dobropisy', label: 'Dobropisy', to: '/finance/dobropisy' },
-    { id: 'uzaverka', label: 'Uzávěrka', to: '/finance/uzaverka' },
-    { id: 'manual', label: 'Ruční náklad', to: '/finance/manual' },
-    { id: 'pravidla', label: 'Pravidla', to: '/finance/pravidla' },
-    { id: 'kategorie', label: 'Kategorie', to: '/finance/kategorie' },
+    { id: 'faktury', label: 'Faktury', to: '/finance', end: true },
+    { id: 'platby', label: 'Platby', to: '/finance/platby' },
+    { id: 'ucetni', label: 'Účetní', to: '/finance/ucetni' },
 ];
 
+const PLATBY_TABS = [
+    { id: 'k-zarazeni', label: 'K zařazení', to: '/finance/platby', end: true },
+    { id: 'prehled', label: 'Přehled', to: '/finance/platby/prehled' },
+    { id: 'manual', label: 'Ruční náklad', to: '/finance/platby/manual' },
+    { id: 'pravidla', label: 'Pravidla', to: '/finance/platby/pravidla' },
+    { id: 'kategorie', label: 'Kategorie', to: '/finance/platby/kategorie' },
+];
+
+const UCETNI_TABS = [
+    { id: 'uzaverka', label: 'Uzávěrka', to: '/finance/ucetni', end: true },
+    { id: 'prekontace', label: 'Předkontace', to: '/finance/ucetni/prekontace' },
+    { id: 'dobropisy', label: 'Dobropisy', to: '/finance/ucetni/dobropisy' },
+];
+
+/** Staré cesty → nové (úklid záložek). */
+const LEGACY_REDIRECTS = {
+    '/finance/faktury': '/finance',
+    '/finance/kontrola': '/finance?filtr=kontrola',
+    '/finance/prehled': '/finance/platby/prehled',
+    '/finance/manual': '/finance/platby/manual',
+    '/finance/pravidla': '/finance/platby/pravidla',
+    '/finance/kategorie': '/finance/platby/kategorie',
+    '/finance/dobropisy': '/finance/ucetni/dobropisy',
+    '/finance/uzaverka': '/finance/ucetni',
+};
+
 const tabFromPath = (pathname) => {
-    const match = FINANCE_TABS.find((item) => item.to !== '/finance' && pathname.startsWith(item.to));
-    return match ? match.id : 'k-zarazeni';
+    if (pathname.startsWith('/finance/platby')) return 'platby';
+    if (pathname.startsWith('/finance/ucetni')) return 'ucetni';
+    return 'faktury';
+};
+
+const platbySubFromPath = (pathname) => {
+    if (pathname.startsWith('/finance/platby/prehled')) return 'prehled';
+    if (pathname.startsWith('/finance/platby/manual')) return 'manual';
+    if (pathname.startsWith('/finance/platby/pravidla')) return 'pravidla';
+    if (pathname.startsWith('/finance/platby/kategorie')) return 'kategorie';
+    return 'k-zarazeni';
+};
+
+const ucetniSubFromPath = (pathname) => {
+    if (pathname.startsWith('/finance/ucetni/dobropisy')) return 'dobropisy';
+    if (pathname.startsWith('/finance/ucetni/prekontace')) return 'prekontace';
+    return 'uzaverka';
 };
 
 const emptyPravidloForm = () => ({
@@ -64,7 +99,11 @@ const FinanceModule = () => {
     const admin = isAdmin();
     const location = useLocation();
     const navigate = useNavigate();
+    const legacyTo = LEGACY_REDIRECTS[location.pathname];
     const tab = tabFromPath(location.pathname);
+    const platbySub = platbySubFromPath(location.pathname);
+    const ucetniSub = ucetniSubFromPath(location.pathname);
+    const fakturyFiltr = new URLSearchParams(location.search).get('filtr') || 'doplnit';
     const [status, setStatus] = useState(null);
     const [kategorie, setKategorie] = useState([]);
     const [stores, setStores] = useState([]);
@@ -136,11 +175,11 @@ const FinanceModule = () => {
     }, [admin, loadAll]);
 
     useEffect(() => {
-        if (!admin || tab !== 'manual') return;
+        if (!admin || tab !== 'platby' || platbySub !== 'manual') return;
         loadManual().catch((e) => {
             setError(e.response?.data?.error || e.message || 'Chyba načítání ručních nákladů');
         });
-    }, [admin, tab, loadManual]);
+    }, [admin, tab, platbySub, loadManual]);
 
     const handleManualSubmit = async (e) => {
         e.preventDefault();
@@ -253,7 +292,7 @@ const FinanceModule = () => {
             typ_dph: k.typ_dph || 'z_faktury',
             poradi: String(k.poradi ?? 0),
         });
-        navigate('/finance/kategorie');
+        navigate('/finance/platby/kategorie');
         window.requestAnimationFrame(() => {
             document.getElementById('finance-kategorie-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
             document.getElementById('finance-kategorie-nazev')?.focus();
@@ -316,7 +355,7 @@ const FinanceModule = () => {
             prodejna_id: rule.prodejna_id ? String(rule.prodejna_id) : '',
             ignorovat: !!rule.ignorovat,
         });
-        navigate('/finance/pravidla');
+        navigate('/finance/platby/pravidla');
         document.getElementById('finance-pravidlo-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     };
 
@@ -435,8 +474,12 @@ const FinanceModule = () => {
         ? nezarazene.filter((p) => p.zdroj === filterZdroj)
         : nezarazene;
 
+    if (legacyTo) {
+        return <Navigate to={legacyTo} replace />;
+    }
+
     if (!admin && tab !== 'faktury') {
-        return <Navigate to="/finance/faktury" replace />;
+        return <Navigate to="/finance" replace />;
     }
 
     return (
@@ -444,11 +487,19 @@ const FinanceModule = () => {
             <PageHeader
                 title="Finance"
                 subtitle={admin
-                    ? 'Náklady, Fio a faktury k výdajům'
-                    : 'Přiložte fakturu k výdeji z pokladny'}
+                    ? 'Faktury, platby a účetní nástroje'
+                    : 'Faktury k výdejům na vaší prodejně'}
             />
 
             {admin && (
+                <Tabs
+                    className="finance-module-tabs"
+                    ariaLabel="Finance záložky"
+                    tabs={FINANCE_TABS}
+                />
+            )}
+
+            {admin && tab === 'platby' && (
             <div className="finance-status-panel" role="status">
                 <div className="finance-status-panel__row">
                     <span><strong>Chybí zařazení:</strong> {counts.nezarazene ?? '–'}</span>
@@ -470,15 +521,23 @@ const FinanceModule = () => {
             </div>
             )}
 
-            {admin && (
+            {admin && tab === 'platby' && (
                 <Tabs
-                    className="finance-module-tabs"
-                    ariaLabel="Finance záložky"
-                    tabs={FINANCE_TABS}
+                    className="finance-module-tabs finance-module-tabs--sub"
+                    ariaLabel="Platby"
+                    tabs={PLATBY_TABS}
                 />
             )}
 
-            {loading && <p className="finance-loading">Načítám…</p>}
+            {admin && tab === 'ucetni' && (
+                <Tabs
+                    className="finance-module-tabs finance-module-tabs--sub"
+                    ariaLabel="Účetní"
+                    tabs={UCETNI_TABS}
+                />
+            )}
+
+            {admin && tab === 'platby' && loading && <p className="finance-loading">Načítám…</p>}
             {error && <p className="finance-error">{error}</p>}
             {message && <p className="finance-message">{message}</p>}
 
@@ -509,7 +568,17 @@ const FinanceModule = () => {
                 }}
             />
 
-            {!loading && tab === 'k-zarazeni' && (
+            {tab === 'faktury' && (
+                <FinanceFakturyPanel
+                    isAdmin={admin}
+                    initialFilter={fakturyFiltr}
+                    intro={admin
+                        ? 'Výpis faktur, doplnění k výdejům, kontrola OCR a založení ve Flexi. Orphan FA lze nahrát i před platbou.'
+                        : 'U výdeje s nákupem zboží stačí přiložit PDF nebo foto. Nahranou fakturu můžete opravit, dokud ji neschválí admin.'}
+                />
+            )}
+
+            {!loading && tab === 'platby' && platbySub === 'k-zarazeni' && (
                 <section className="finance-panel">
                     <p className="finance-panel__intro">
                         Fronta odchozích plateb (Fio / pokladna). U výdejů z kasy je značka pokladny
@@ -640,7 +709,7 @@ const FinanceModule = () => {
                 </section>
             )}
 
-            {tab === 'prehled' && (
+            {tab === 'platby' && platbySub === 'prehled' && (
                 <FinancePrehledPanel
                     kategorie={kategorieVyber}
                     stores={stores}
@@ -648,20 +717,11 @@ const FinanceModule = () => {
                 />
             )}
 
-            {!loading && tab === 'kontrola' && <FinanceKontrolaPanel />}
+            {!loading && tab === 'ucetni' && ucetniSub === 'dobropisy' && <FinanceDobropisyPanel />}
+            {!loading && tab === 'ucetni' && ucetniSub === 'prekontace' && <FinancePrekontacePanel />}
+            {!loading && tab === 'ucetni' && ucetniSub === 'uzaverka' && <FinanceUzaverkaPanel />}
 
-            {!loading && tab === 'faktury' && (
-                <FinanceFakturyPanel
-                    intro={admin
-                        ? 'Výdaje čekající na fakturu – admin vidí všechny prodejny.'
-                        : 'U výdeje s nákupem zboží stačí přiložit PDF nebo foto. Nahranou fakturu můžete opravit, dokud ji neschválí admin.'}
-                />
-            )}
-
-            {!loading && tab === 'dobropisy' && <FinanceDobropisyPanel />}
-            {!loading && tab === 'uzaverka' && <FinanceUzaverkaPanel />}
-
-            {!loading && tab === 'manual' && (
+            {!loading && tab === 'platby' && platbySub === 'manual' && (
                 <section className="finance-panel">
                     <form className="finance-form" onSubmit={handleManualSubmit}>
                         <label>
@@ -766,7 +826,7 @@ const FinanceModule = () => {
                 </section>
             )}
 
-            {!loading && tab === 'kategorie' && (
+            {!loading && tab === 'platby' && platbySub === 'kategorie' && (
                 <section className="finance-panel">
                     <p className="finance-panel__intro">
                         {katEditId
@@ -870,7 +930,7 @@ const FinanceModule = () => {
                 </section>
             )}
 
-            {!loading && tab === 'pravidla' && (
+            {!loading && tab === 'platby' && platbySub === 'pravidla' && (
                 <section className="finance-panel">
                     <p className="finance-panel__intro">
                         Automatické zařazení Fio plateb podle protistrany, VS nebo textu zprávy.

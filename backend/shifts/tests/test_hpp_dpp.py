@@ -106,6 +106,14 @@ class HppDppCalcTests(SimpleTestCase):
         self.assertEqual(vikend_priplatek_hruba(48), Decimal('646'))
         self.assertEqual(prescas_priplatek_hruba(12), Decimal('404'))
 
+    def test_surcharges_from_prumer(self):
+        from shifts.hpp_dpp import resolve_priplatek_sazba_h
+        self.assertEqual(resolve_priplatek_sazba_h(146.68, 160), Decimal('146.68'))
+        # pod minimální hodinovou (22400/160=140) → floor
+        self.assertEqual(resolve_priplatek_sazba_h(100, 160), Decimal('140.00'))
+        self.assertEqual(prescas_priplatek_hruba(20, sazba_h=145.86), Decimal('730'))
+        self.assertEqual(vikend_priplatek_hruba(60, sazba_h=145.86), Decimal('876'))
+
     def test_holiday_surcharge_raises_min_hpp(self):
         self.assertEqual(vikend_priplatek_hruba(0), Decimal('0'))
         self.assertEqual(svatek_priplatek_hruba(8), Decimal('1076'))
@@ -218,7 +226,8 @@ class HppDppHoursTests(TestCase):
         hours = aggregate_hours_by_user(2026, 5)[self.prodejce.id]
         self.assertEqual(hours['svatek_h'], 8)
         self.assertEqual(hours['vikend_h'], 0)
-        self.assertEqual(hours['odpracovano_h'], 16)
+        # HPP: fyzické hodiny (100 % přes příplatek), ne 2× do fondu
+        self.assertEqual(hours['odpracovano_h'], 8)
 
     def test_payroll_row_has_split_for_employee(self):
         self._shift(self.prodejce, date(2026, 8, 3))
@@ -236,7 +245,8 @@ class HppDppHoursTests(TestCase):
             self.assertGreaterEqual(split['soucet_cista'], int(row['celkem_body']))
         else:
             self.assertEqual(split['soucet_cista'], int(row['celkem_body']))
-        self.assertEqual(split['priplatek_sazba_h'], 134.4)
+        # Průměr (nebo floor min. mzdy/fond); fallback 134.4 jen bez průměru ve unit testech
+        self.assertGreaterEqual(split['priplatek_sazba_h'], 134.4)
         self.assertEqual(split['dpp_sazba_h'], 479.96)
 
     def test_payroll_row_skips_split_for_brigadnik(self):

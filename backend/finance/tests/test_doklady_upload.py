@@ -157,6 +157,25 @@ class DokladOpravaTests(TestCase):
         self.assertTrue(own['lze_upravit'])
         self.assertEqual(own['naklad_polozka']['id'], self.polozka.id)
 
+    def test_prodejce_hotovo_vidi_schvalene_ne_fio(self):
+        request = self._auth(self.factory.get('/finance/doklady/', {'stav': 'hotovo'}), self.prodejce)
+        resp = views.doklady_list(request)
+        self.assertEqual(resp.status_code, 200)
+        ids = {row['id'] for row in resp.data}
+        self.assertIn(self.schvaleny.id, ids)
+        self.assertNotIn(self.doklad.id, ids)
+        self.assertNotIn(self.fio_doklad.id, ids)
+        self.assertNotIn(self.cizi_doklad.id, ids)
+
+    def test_admin_vse_vcetne_fio(self):
+        request = self._auth(self.factory.get('/finance/doklady/', {'stav': 'vse'}), self.admin)
+        resp = views.doklady_list(request)
+        self.assertEqual(resp.status_code, 200)
+        ids = {row['id'] for row in resp.data}
+        self.assertIn(self.doklad.id, ids)
+        self.assertIn(self.schvaleny.id, ids)
+        self.assertIn(self.fio_doklad.id, ids)
+
     def test_prodejce_upravi_dokud_neni_schvaleno(self):
         request = self._auth(self.factory.patch(
             f'/finance/doklady/{self.doklad.id}/',

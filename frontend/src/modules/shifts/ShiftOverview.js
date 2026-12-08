@@ -142,6 +142,7 @@ function ShiftOverview({ user, month }) {
                     {overview.deficit_mesic_h > 0 && (
                         <p className="vacation-deficit-hint">
                             Tento měsíc: deficit fondu <strong>{overview.deficit_mesic_h} h</strong>
+                            {' '}(čerpání = max deficit / směny dovolené)
                             {' '}(odečte se z dovolené po skončení měsíce)
                         </p>
                     )}

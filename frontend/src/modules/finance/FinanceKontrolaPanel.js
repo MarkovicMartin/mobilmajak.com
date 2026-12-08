@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { financeAPI } from '../../services/api';
 import FinanceDropZone from './FinanceDropZone';
 import FinanceDokladEditForm from './FinanceDokladEditForm';
+import FinanceExtractOprava from './FinanceExtractOprava';
 import FinanceSpotrebaVolba from './FinanceSpotrebaVolba';
 import './FinanceKontrolaPanel.css';
 
@@ -29,6 +30,7 @@ const FinanceKontrolaPanel = () => {
     const [busyId, setBusyId] = useState(null);
     const [firmaKod, setFirmaKod] = useState({});
     const [uploading, setUploading] = useState(false);
+    const [extractDoklad, setExtractDoklad] = useState(null);
 
     const load = useCallback(async () => {
         setLoading(true);
@@ -265,6 +267,16 @@ const FinanceKontrolaPanel = () => {
                                 >
                                     Schválit
                                 </button>
+                                {d.soubor_url && (
+                                    <button
+                                        type="button"
+                                        className="secondary"
+                                        disabled={busyId === d.id}
+                                        onClick={() => setExtractDoklad(d)}
+                                    >
+                                        Opravit vyčítání
+                                    </button>
+                                )}
                                 <button
                                     type="button"
                                     className="secondary"
@@ -289,6 +301,16 @@ const FinanceKontrolaPanel = () => {
                     );
                 })}
             </div>
+            {extractDoklad && (
+                <FinanceExtractOprava
+                    doklad={extractDoklad}
+                    onClose={() => setExtractDoklad(null)}
+                    onSaved={(result) => {
+                        setMessage(`Oprava uložena: ${result?.hodnota || ''}`);
+                        load();
+                    }}
+                />
+            )}
         </section>
     );
 };

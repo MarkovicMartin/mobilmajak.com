@@ -3,6 +3,7 @@ import calendar
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 
+from django.conf import settings
 from django.db.models import Count, F, Sum
 from django.db.models.functions import Abs, Coalesce
 from django.utils import timezone
@@ -1016,6 +1017,101 @@ def doklad_reprocess_ocr(request, doklad_id: int):
     return _no_store_response(serialize_doklad(doklad, include_polozka=True))
 
 
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+@finance_admin_view
+def doklad_nahled_strany(request, doklad_id: int):
+    """PNG náhled stránky PDF/fotky pro ruční opravu vyčítání."""
+    from django.http import HttpResponse
+    from pathlib import Path
+    from .extract_train import pocet_stran, render_strana_png
+
+    try:
+        doklad = FinanceDoklad.objects.get(pk=doklad_id)
+    except FinanceDoklad.DoesNotExist:
+        return _no_store_response({'error': 'Doklad nenalezen'}, status.HTTP_404_NOT_FOUND)
+    if not doklad.soubor:
+        return _no_store_response({'error': 'Chybí soubor'}, status.HTTP_400_BAD_REQUEST)
+    path = Path(settings.MEDIA_ROOT) / doklad.soubor
+    if not path.is_file():
+        return _no_store_response({'error': 'Soubor nenalezen'}, status.HTTP_404_NOT_FOUND)
+    if request.query_params.get('meta') == '1':
+        return _no_store_response({'pages': pocet_stran(path)})
+    try:
+        page = int(request.query_params.get('page') or 1)
+    except ValueError:
+        page = 1
+    try:
+        png = render_strana_png(path, strana=page, dpi=140)
+    except Exception as exc:
+        return _no_store_response({'error': str(exc)[:300]}, status.HTTP_500_INTERNAL_SERVER_ERROR)
+    resp = HttpResponse(png, content_type='image/png')
+    resp['Cache-Control'] = 'no-store'
+    return resp
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+@finance_admin_view
+def doklad_extract_sablony(request, doklad_id: int):
+    from .extract_train import sablony_pro_doklad, serialize_sablona
+
+    try:
+        doklad = FinanceDoklad.objects.get(pk=doklad_id)
+    except FinanceDoklad.DoesNotExist:
+        return _no_store_response({'error': 'Doklad nenalezen'}, status.HTTP_404_NOT_FOUND)
+    rows = sablony_pro_doklad(doklad)
+    # unikátní pole (nejnovější)
+    seen = set()
+    out = []
+    for row in rows:
+        if row.pole in seen:
+            continue
+        seen.add(row.pole)
+        out.append(serialize_sablona(row))
+    return _no_store_response(out)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+@finance_admin_view
+def doklad_extract_oprava(request, doklad_id: int):
+    """Uloží oblast na FA jako šablonu vyčítání a doplní hodnotu na doklad."""
+    from .extract_train import serialize_sablona, uloz_opravu
+
+    try:
+        doklad = FinanceDoklad.objects.get(pk=doklad_id)
+    except FinanceDoklad.DoesNotExist:
+        return _no_store_response({'error': 'Doklad nenalezen'}, status.HTTP_404_NOT_FOUND)
+    data = request.data or {}
+    try:
+        sablona, hodnota = uloz_opravu(
+            doklad,
+            pole=str(data.get('pole') or ''),
+            strana=int(data.get('strana') or 1),
+            x=float(data.get('x')),
+            y=float(data.get('y')),
+            w=float(data.get('w')),
+            h=float(data.get('h')),
+            hodnota=str(data.get('hodnota') or ''),
+            user_id=request.user.id,
+        )
+    except (TypeError, ValueError) as exc:
+        return _no_store_response({'error': str(exc)}, status.HTTP_400_BAD_REQUEST)
+    except Exception as exc:
+        return _no_store_response({'error': str(exc)[:300]}, status.HTTP_500_INTERNAL_SERVER_ERROR)
+    doklad.refresh_from_db()
+    log_finance_audit(
+        request, 'doklad_extract_oprava',
+        f'id={doklad_id} pole={sablona.pole} hodnota={hodnota}',
+    )
+    return _no_store_response({
+        'doklad': serialize_doklad(doklad, include_polozka=True),
+        'sablona': serialize_sablona(sablona),
+        'hodnota': hodnota,
+    })
+
+
 def _doklad_response(doklad: FinanceDoklad, user, *, include_polozka: bool = False):
     payload = serialize_doklad(doklad, include_polozka=include_polozka)
     payload['lze_upravit'] = user_can_edit_doklad(user, doklad)
@@ -1142,22 +1238,66 @@ def doklad_replace_file(request, doklad_id: int):
 @permission_classes([IsAuthenticated])
 @finance_invoice_view
 def doklady_list(request):
-    """Nahrané faktury, které uživatel ještě může opravit (do schválení adminem)."""
+    """Seznam faktur.
+
+    Query `stav`:
+    - `k_oprave` (výchozí) – nahrané, ještě editovatelné
+    - `ke_kontrole` – fronta pro admina (OCR / schválení)
+    - `hotovo` – schválené / ve Flexi
+    - `vse` – vše kromě dobropisů
+    """
     log_finance_audit(request, 'doklady_list')
-    qs = FinanceDoklad.objects.filter(
-        stav__in=DOKLAD_STAV_K_OPRAVE,
-    ).exclude(
+    stav_filtr = (request.GET.get('stav') or 'k_oprave').strip().lower()
+    admin = is_finance_admin(request.user)
+
+    qs = FinanceDoklad.objects.exclude(
         druh=FinanceDoklad.DRUH_DOBROPIS,
     ).select_related('naklad_polozka')
+
+    if stav_filtr == 'ke_kontrole':
+        qs = qs.filter(
+            stav__in=(
+                FinanceDoklad.STAV_CEKA_NA_OCR,
+                FinanceDoklad.STAV_KE_KONTROLE,
+                FinanceDoklad.STAV_NOVA,
+            ),
+        )
+    elif stav_filtr == 'hotovo':
+        qs = qs.filter(
+            stav__in=(
+                FinanceDoklad.STAV_SCHVALENO,
+                FinanceDoklad.STAV_ODESLANO_FLEXI,
+                FinanceDoklad.STAV_SPAROVANA,
+            ),
+        )
+    elif stav_filtr == 'vse':
+        pass
+    else:
+        # k_oprave + neznámé hodnoty → zpětná kompatibilita
+        qs = qs.filter(stav__in=DOKLAD_STAV_K_OPRAVE)
+
     store_ids = accessible_store_ids(request.user)
     if store_ids is not None:
+        # Běžný uživatel: jen FA navázané na výdej jeho prodejen (bez orphan).
         qs = qs.filter(naklad_polozka__prodejna_id__in=store_ids)
-    if not is_finance_admin(request.user):
+    if not admin:
         qs = qs.filter(naklad_polozka__zdroj=NakladPolozka.ZDROJ_SYMPLIO_POKLADNA)
-    return _no_store_response([
-        _doklad_response(d, request.user, include_polozka=True)
-        for d in qs.order_by('-vytvoreno')[:100]
-    ])
+
+    include_navrh = admin and stav_filtr in ('ke_kontrole', 'vse')
+    if include_navrh:
+        from .prijata_navrh import sestav_navrh
+
+    rows = []
+    for doklad in qs.order_by('-vytvoreno')[:200]:
+        row = _doklad_response(doklad, request.user, include_polozka=True)
+        if include_navrh and doklad.stav in (
+            FinanceDoklad.STAV_CEKA_NA_OCR,
+            FinanceDoklad.STAV_KE_KONTROLE,
+            FinanceDoklad.STAV_NOVA,
+        ):
+            row['ucetni_navrh'] = sestav_navrh(doklad)
+        rows.append(row)
+    return _no_store_response(rows)
 
 
 def _dobropis_response(doklad: FinanceDoklad, *, created: bool):
@@ -1328,6 +1468,78 @@ def ucetni_upominka(request):
 
     log_finance_audit(request, 'ucetni_upominka')
     return _no_store_response(stav_upominky(request.query_params.get('vs') or ''))
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+@finance_admin_view
+def ucetni_prekontace_seznam(request):
+    """Návrhy předkontace u neúplných pohybů. Nic nezapisuje."""
+    from .banka_prekontace import seznam_navrhu, shadow_report
+
+    rok = request.query_params.get('rok')
+    mesic = request.query_params.get('mesic')
+    try:
+        rok_i = int(rok) if rok not in (None, '') else None
+        mesic_i = int(mesic) if mesic not in (None, '') else None
+        limit = int(request.query_params.get('limit') or 40)
+    except (TypeError, ValueError):
+        return _no_store_response({'error': 'Neplatný filtr'}, status.HTTP_400_BAD_REQUEST)
+    if str(request.query_params.get('shadow') or '').lower() in ('1', 'true', 'yes'):
+        report = shadow_report(rok=rok_i, mesic=mesic_i, limit=limit)
+        log_finance_audit(request, 'ucetni_prekontace_shadow', f'n={report.get("pocet")}')
+        return _no_store_response(report)
+    rows = seznam_navrhu(rok=rok_i, mesic=mesic_i, limit=limit)
+    log_finance_audit(request, 'ucetni_prekontace_seznam', f'n={len(rows)}')
+    return _no_store_response({'items': rows, 'pocet': len(rows)})
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+@finance_admin_view
+def ucetni_prekontace_nahled(request, polozka_id: int):
+    """Jeden reálný případ: návrh + čtení Flexi. Bez zápisu."""
+    from .banka_prekontace import dry_run_jeden
+
+    no_flexi = str(request.query_params.get('no_flexi') or '').lower() in ('1', 'true', 'yes')
+    result = dry_run_jeden(polozka_id, lookup_flexi=not no_flexi)
+    log_finance_audit(request, 'ucetni_prekontace_nahled', f'id={polozka_id}')
+    if not result.get('ok') and result.get('error'):
+        return _no_store_response(result, status.HTTP_404_NOT_FOUND)
+    return _no_store_response(result)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+@finance_admin_view
+def ucetni_prekontace_apply(request, polozka_id: int):
+    """
+    Zápis protiúčtu na jeden existující Flexi pohyb po ruční kontrole.
+    Tělo: { "confirm": true, "flexi_id": "…" } — flexi_id povinné při vícenásobné shodě.
+    """
+    from .banka_prekontace import apply_jeden
+
+    if not request.data.get('confirm'):
+        return _no_store_response(
+            {'error': 'Potvrď zápis polem confirm=true po kontrole náhledu.'},
+            status.HTTP_400_BAD_REQUEST,
+        )
+    result = apply_jeden(
+        polozka_id,
+        flexi_id=str(request.data.get('flexi_id') or ''),
+        user_id=request.user.id,
+    )
+    log_finance_audit(
+        request,
+        'ucetni_prekontace_apply',
+        f'id={polozka_id} ok={result.get("ok")} zapsano={result.get("zapsano")}',
+    )
+    if result.get('zapsano'):
+        return _no_store_response(result)
+    return _no_store_response(
+        {**result, 'error': result.get('error') or 'Nezapsáno'},
+        status.HTTP_400_BAD_REQUEST,
+    )
 
 
 @api_view(['GET'])

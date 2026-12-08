@@ -1,3 +1,14 @@
+.finance-faktury-views {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-bottom: 0.85rem;
+}
+
+.finance-faktury-orphan {
+    margin-bottom: 1rem;
+}
+
 .finance-faktury-panel__intro {
     margin-bottom: 0.5rem;
 }

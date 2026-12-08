@@ -60,6 +60,9 @@ class ServisZauceniTests(TestCase):
         self.zlin_store.vedouci_user_id = self.kovacik.id
         self.zlin_store.save(update_fields=['vedouci_user_id'])
         self.admin = self._user(92002, 'sz.admin', 'Admin', 'Ada', None, role='ADMIN')
+        self.markovic = self._user(
+            999, 'markovic', 'Markovič', 'Martin', None, role='ADMIN', servis_uroven='plny',
+        )
         self.jiny_vedouci = self._user(
             92003, 'sz.ved2', 'Vedoucí', 'Vsetín', self.stores['vsetin'], role='VEDOUCI',
         )
@@ -106,17 +109,23 @@ class ServisZauceniTests(TestCase):
         with self._freeze_today():
             return zaloz_kapacitu(by, day, kapacita=kapacita)
 
-    def test_zaucovatel_gabriel_a_kovacik(self):
+    def test_default_zaucovatel_je_kdo_pridava(self):
         self.client.force_authenticate(user=self.vedouci)
         with self._freeze_today():
             res = self.client.get('/api/shifts/servis-zauceni/kapacity/', {'mesic': '2026-11'})
         self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(res.data.get('default_zaucovatel_id'), self.vedouci.id)
         self.assertIn('Gabriel', res.data.get('zaucovatel_jmeno', ''))
+        serie_ids = {row['id'] for row in res.data.get('serie_zaucitelu', [])}
+        self.assertIn(self.vedouci.id, serie_ids)
+        self.assertIn(self.kovacik.id, serie_ids)
+        self.assertIn(self.markovic.id, serie_ids)
 
         with self._freeze_today():
             slot = zaloz_kapacitu(
                 self.kovacik, self.slot_day, prodejna_id=self.zlin_store.id,
             )
+        self.assertEqual(slot.zaucovatel_id, self.kovacik.id)
         self.client.force_authenticate(user=self.zauceni)
         with self._freeze_today():
             volne = self.client.get('/api/shifts/servis-zauceni/volne/')
@@ -124,6 +133,23 @@ class ServisZauceniTests(TestCase):
         row = next(r for r in volne.data['polozky'] if r['id'] == slot.id)
         self.assertIn('Kováčik', row['zaucovatel_jmeno'])
         self.assertIn('Zlín', row['prodejna_nazev'])
+
+    def test_zaucovatel_lze_vybrat_ze_serie(self):
+        self.client.force_authenticate(user=self.vedouci)
+        with self._freeze_today():
+            res = self.client.post(
+                '/api/shifts/servis-zauceni/kapacity/',
+                {
+                    'datum': self.slot_day.isoformat(),
+                    'kapacita': 1,
+                    'zaucovatel_id': self.markovic.id,
+                },
+                format='json',
+            )
+        self.assertEqual(res.status_code, 201, res.data)
+        row = res.data['polozky'][0]
+        self.assertEqual(row['zaucovatel_id'], self.markovic.id)
+        self.assertIn('Markovič', row['zaucovatel_jmeno'])
 
     def test_bulk_kapacity_vytvori_vic_dnu(self):
         self.client.force_authenticate(user=self.vedouci)
