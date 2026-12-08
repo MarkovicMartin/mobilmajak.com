@@ -101,10 +101,55 @@
     border-bottom: none;
 }
 
-.payroll-table .col-select {
-    width: 36px;
-    text-align: center;
-    vertical-align: middle;
+.payroll-abra-select-all {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 12px;
+    font-weight: 600;
+}
+
+.payroll-abra-people {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-height: 360px;
+    overflow-y: auto;
+    border: 1px solid #e9ecef;
+    border-radius: 8px;
+}
+
+.payroll-abra-people li {
+    border-bottom: 1px solid #f1f3f5;
+}
+
+.payroll-abra-people li:last-child {
+    border-bottom: none;
+}
+
+.payroll-abra-people label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px;
+    cursor: pointer;
+}
+
+.payroll-abra-people label:hover {
+    background: #f8f9fa;
+}
+
+.payroll-abra-meta {
+    margin-left: auto;
+    color: #868e96;
+    font-size: 0.85rem;
+    white-space: nowrap;
+}
+
+.payroll-abra-result {
+    margin: 12px 0 0;
+    font-size: 0.9rem;
+    color: #495057;
 }
 
 .payroll-table .col-expand {

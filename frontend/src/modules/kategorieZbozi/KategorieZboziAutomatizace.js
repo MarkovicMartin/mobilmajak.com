@@ -109,11 +109,11 @@ export default function KategorieZboziAutomatizace() {
                                     {row.stav === 'otevreno' && (
                                         <button
                                             type="button"
-                                            className="kz-link"
+                                            className="btn btn--ghost btn--sm"
                                             disabled={busyId === row.id}
                                             onClick={() => vyresit(row)}
                                         >
-                                            Vyřešeno
+                                            Vyřešit
                                         </button>
                                     )}
                                 </td>

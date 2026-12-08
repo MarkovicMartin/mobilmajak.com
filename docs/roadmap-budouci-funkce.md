@@ -511,9 +511,17 @@ Admin v aplikaci (ne v souborech) může:
 | **DV6 – Role v čase** | Model / UI: řádky `role` + `platnost_od` (volitelně `platnost_do`); výplata, dovolená, brigádní režim podle data směny, ne aktuální role | L | 5 | Use case: Šnyrch brigádník do konce měsíce, od nového měsíce prodejce |
 | **DV7 – Směna Backoffice** | Ve výběru pobočky položka **Backoffice** (virtuální / bez `prodejna_id`); u backoffice směny výrazné nebo povinné pole poznámky „co ten den“ | M | 4 | Dnes backoffice vybírá fyzickou prodejnu; `poznamka` je volitelná u všech |
 
+### Flexi / ABRA sync (payroll) – plánovaný rozvoj
+
+Dnes: tlačítko **→ ABRA** otevře modal s výběrem osob a pošle **hours-only** vstupy (`POST /api/shifts/payroll/flexi-sync/`).
+
+| Varianta | Popis | Náročnost | Vliv | Poznámka |
+|----------|-------|-----------|------|----------|
+| **FX1 – Výběr obsahu syncu** | V modalu checkboxy: vše / jen docházka (směny) / jen hodiny (fond + odpracováno + poměrná mzda) / DPP | M | 4 | Default dnes hours-only celek; API rozšířit o `payload` flagy, UI vedle výběru osob |
+
 ### Doporučené pořadí (varianty)
 
-**DV6** (role v čase – základ pro správné mzdy) → **DV1 + DV2** (ruční opravy) → **DV7** (backoffice směny) → **DV4** (audit) → **DV3** (odchod zaměstnance) → **DV5** (propojení s výplatou).
+**DV6** (role v čase – základ pro správné mzdy) → **DV1 + DV2** (ruční opravy) → **DV7** (backoffice směny) → **DV4** (audit) → **DV3** (odchod zaměstnance) → **DV5** (propojení s výplatou). **FX1** až po ustálení hours-only workflow.
 
 ### Implementační pořadí (jednoduchost × význam)
 

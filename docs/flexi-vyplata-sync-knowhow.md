@@ -65,8 +65,9 @@ Málo hodin → nízká poměrná mzda → zvláštní dorovná na `hpp_hruba`.
 `MĚSÍČNÍ MZDA` + přesčas + víkend + svátek + zvláštní ≟ `hpp_hruba`  
 Řádek **ZÁKLAD 22400 se do součtu nepočítá podruhé** (je referenční tarif).
 
-**UI / API:** `POST /api/shifts/payroll/flexi-sync/` + tlačítko **Pošli do ABRA** (checkboxy).  
-Default `hours_only=true`; `FLEXI_PAYROLL_AUTO_SYNC = False`. Plný sync: CLI `--full`.
+**UI / API:** tlačítko **→ ABRA** → modal s výběrem osob → `POST /api/shifts/payroll/flexi-sync/`.  
+Default `hours_only=true`; `FLEXI_PAYROLL_AUTO_SYNC = False`. Plný sync: CLI `--full`.  
+Výběr typu dat (docházka / hodiny / …): roadmap **FX1**.
 
 ## Mapování DPP (`2-DPP`)
 

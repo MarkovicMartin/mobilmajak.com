@@ -1,5 +1,5 @@
 """Fond dovolené a výpočet hodin dovolené ze směn."""
-from datetime import date
+from datetime import date, datetime
 
 from users.mzda_utils import is_brigadnik
 
@@ -9,8 +9,10 @@ from .czech_holidays import get_ceske_svatky
 
 DOVOLENA_ROCNI_FOND = 160
 DOVOLENA_PREVOD_MAX = 40
-# Prodejci mají 12h směny – 1 den dovolené = 12 h (fond měsíční práce zůstává 8 h/prac. den).
+# Od 8. 12. 2026 je 1 den dovolené 12 h. Starší dny zůstávají 8 h.
 DOVOLENA_HODINY_ZA_DEN = 12
+DOVOLENA_HODINY_HISTORICKY = 8
+DOVOLENA_12H_OD = date(2026, 12, 8)
 DOVOLENA_DEFICIT_OD_ROK = 2026
 DOVOLENA_DEFICIT_OD_MESIC = 6
 
@@ -66,11 +68,27 @@ def is_pracovni_den(datum, svatky_set=None):
     return (datum.year, datum.month, datum.day) not in svatky_set
 
 
+def _datum_dne(datum):
+    if isinstance(datum, datetime):
+        return datum.date()
+    if isinstance(datum, str):
+        return date.fromisoformat(datum[:10])
+    return datum
+
+
+def dovolena_hodin_pro_datum(datum):
+    """12 h od 8. 12. 2026 včetně, předtím 8 h. Platí na každý kalendářní den."""
+    den = _datum_dne(datum)
+    if den >= DOVOLENA_12H_OD:
+        return float(DOVOLENA_HODINY_ZA_DEN)
+    return float(DOVOLENA_HODINY_HISTORICKY)
+
+
 def dovolena_hodin_ze_smeny(smena, svatky=None):
-    """Každý kalendářní den označený jako dovolená = 12 h (provoz 7 dní v týdnu)."""
+    """Den dovolené: 8 h do 7. 12. 2026, od 8. 12. 2026 12 h."""
     if smena.typ_smeny != 'dovolena':
         return 0.0
-    return float(DOVOLENA_HODINY_ZA_DEN)
+    return dovolena_hodin_pro_datum(smena.datum)
 
 
 def mel_fond_v_roce(user_id, rok):
@@ -403,7 +421,7 @@ def dovolena_stav(user, rok=None, hours_cache=None, referencni_datum=None):
 def validate_dovolena_kapacita(user, datum, typ_smeny, ignorovat_smena_id=None, referencni_datum=None):
     if typ_smeny != 'dovolena' or not is_dovolena_overview_user(user):
         return None
-    nove_h = float(DOVOLENA_HODINY_ZA_DEN)
+    nove_h = dovolena_hodin_pro_datum(datum)
     rok = datum.year if isinstance(datum, date) else datum
     fond = dovolena_fond_rok(user.id, rok, fond_extra=fond_extra_h(user))
     cerpano = celkove_cerpano_rok(
@@ -422,8 +440,10 @@ def validate_dovolena_kapacita(user, datum, typ_smeny, ignorovat_smena_id=None, 
 
 
 def normalize_dovolena_casy(datum, cas_od='08:00', cas_do='20:00'):
-    """Pro dovolenou/nemoc vždy 12 h – bez ohledu na den v týdnu."""
-    return '08:00', '20:00'
+    """Dovolená a nemoc: 8 h do 7. 12. 2026, od 8. 12. 2026 12 h."""
+    if dovolena_hodin_pro_datum(datum) >= DOVOLENA_HODINY_ZA_DEN:
+        return '08:00', '20:00'
+    return '08:00', '16:00'
 
 
 def _reference_month_for_prumer(rok, referencni_datum=None):

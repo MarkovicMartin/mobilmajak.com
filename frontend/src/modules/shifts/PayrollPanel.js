@@ -266,6 +266,7 @@ function PayrollPanel({ month, onExport }) {
     const [error, setError] = useState('');
     const [expandedId, setExpandedId] = useState(null);
     const [selectedUserIds, setSelectedUserIds] = useState(() => new Set());
+    const [showAbraModal, setShowAbraModal] = useState(false);
     const [flexiSyncing, setFlexiSyncing] = useState(false);
     const [flexiSyncMsg, setFlexiSyncMsg] = useState('');
     const [showOdmenaModal, setShowOdmenaModal] = useState(false);
@@ -364,14 +365,21 @@ function PayrollPanel({ month, onExport }) {
         });
     }, [selectableRows]);
 
+    const openAbraModal = useCallback(() => {
+        setSelectedUserIds(new Set());
+        setFlexiSyncMsg('');
+        setShowAbraModal(true);
+    }, []);
+
+    const closeAbraModal = useCallback(() => {
+        if (flexiSyncing) return;
+        setShowAbraModal(false);
+        setSelectedUserIds(new Set());
+    }, [flexiSyncing]);
+
     const sendToAbra = useCallback(async () => {
         const ids = [...selectedUserIds];
         if (!ids.length || !month) return;
-        const ok = window.confirm(
-            `Poslat hours-only vstupy do ABRA Flexi pro ${ids.length} osob(y)?\n`
-            + 'PPP a příplatky dopočítá ABRA. Automatika je vypnutá.',
-        );
-        if (!ok) return;
         setFlexiSyncing(true);
         setFlexiSyncMsg('');
         try {
@@ -396,7 +404,10 @@ function PayrollPanel({ month, onExport }) {
                 ? ` Chyby: ${(data.errors || []).map((e) => `${e.user_id}: ${e.error}`).join('; ')}`
                 : '';
             setFlexiSyncMsg(`ABRA: OK ${nOk}, chyby ${nErr}.${errHint}`);
-            if (nOk) setSelectedUserIds(new Set());
+            if (nErr === 0) {
+                setShowAbraModal(false);
+                setSelectedUserIds(new Set());
+            }
         } catch (e) {
             setFlexiSyncMsg(e.message || 'Chyba Flexi sync');
         } finally {
@@ -835,6 +846,7 @@ function PayrollPanel({ month, onExport }) {
     }, [loadPayroll, loadDiscountedSummary, loadDobropisySummary, loadVydejkySummary]);
 
     useEffect(() => {
+        setShowAbraModal(false);
         setSelectedUserIds(new Set());
         setFlexiSyncMsg('');
     }, [month]);
@@ -1557,11 +1569,11 @@ function PayrollPanel({ month, onExport }) {
                     <button
                         type="button"
                         className="btn-secondary"
-                        onClick={sendToAbra}
-                        disabled={flexiSyncing || selectedUserIds.size === 0}
-                        title="Zapíše hours-only vstupy do Flexi (PPP/příplatky počítá ABRA)"
+                        onClick={openAbraModal}
+                        disabled={flexiSyncing || selectableRows.length === 0}
+                        title="Hours-only vstupy do Flexi (výběr osob v okně)"
                     >
-                        {flexiSyncing ? 'Posílám…' : `Pošli do ABRA (${selectedUserIds.size})`}
+                        → ABRA
                     </button>
                     {onExport && (
                         <button type="button" className="btn-export" onClick={onExport}>
@@ -1581,7 +1593,7 @@ function PayrollPanel({ month, onExport }) {
                 Cestovné a manuální bonus se do sazby přesčasu nepřičítají.
                 HPP/DPP je jen rozpad čisté na výplatnici (min. mzda + příplatky
                 z PP průměru za minulé kalendářní čtvrtletí / DPP do 11 999 Kč).
-                Pošli do ABRA = hours-only vstupy pro zaškrtnuté (automatika vypnutá).
+                → ABRA = hours-only vstupy (výběr osob v okně; automatika vypnutá).
             </p>
 
             {error && <div className="error-message">{error}</div>}
@@ -1969,15 +1981,6 @@ function PayrollPanel({ month, onExport }) {
                     <thead>
                         <tr>
                             <th className="col-expand" />
-                            <th className="col-select">
-                                <input
-                                    type="checkbox"
-                                    checked={allSelected}
-                                    onChange={toggleSelectAll}
-                                    aria-label="Vybrat všechny (HPP)"
-                                    title="Vybrat všechny (HPP)"
-                                />
-                            </th>
                             <th>Jméno</th>
                             <th>Odprac. h</th>
                             <th>Fixní</th>
@@ -1991,7 +1994,6 @@ function PayrollPanel({ month, onExport }) {
                     <tbody>
                         {rows.map((row) => {
                             const isOpen = expandedId === row.user_id;
-                            const canSelect = !row.is_brigadnik;
                             return (
                                 <React.Fragment key={row.user_id}>
                                     <tr className={isOpen ? 'row-expanded' : ''}>
@@ -2004,16 +2006,6 @@ function PayrollPanel({ month, onExport }) {
                                             >
                                                 {isOpen ? '▼' : '▶'}
                                             </button>
-                                        </td>
-                                        <td className="col-select">
-                                            {canSelect ? (
-                                                <input
-                                                    type="checkbox"
-                                                    checked={selectedUserIds.has(row.user_id)}
-                                                    onChange={() => toggleSelectUser(row.user_id)}
-                                                    aria-label={`Vybrat ${row.jmeno}`}
-                                                />
-                                            ) : null}
                                         </td>
                                         <td className="col-name">
                                             {row.jmeno}
@@ -2092,7 +2084,7 @@ function PayrollPanel({ month, onExport }) {
                                     </tr>
                                     {isOpen && (
                                         <tr className="detail-row">
-                                            <td colSpan={10}>
+                                            <td colSpan={9}>
                                                 <div className="payroll-detail-full">
                                     {renderBrigadnikSouhrn(row)}
                                     {renderMzdaSouhrn(row)}
@@ -2120,7 +2112,7 @@ function PayrollPanel({ month, onExport }) {
                     {rows.length > 0 && (
                         <tfoot>
                             <tr className="payroll-tfoot">
-                                <td colSpan={6} className="tfoot-label">Součet</td>
+                                <td colSpan={5} className="tfoot-label">Součet</td>
                                 <td className="col-celkem"><strong>{formatPoints(soucetBodu)}</strong></td>
                                 <td className="col-celkem">{formatKc(soucetHppHruba)}</td>
                                 <td className="col-celkem">{formatKc(soucetDppHruba)}</td>
@@ -2130,6 +2122,71 @@ function PayrollPanel({ month, onExport }) {
                     )}
                 </table>
             </div>
+
+            {showAbraModal && (
+                <Modal
+                    title={`→ ABRA · ${formatMonthName(month)}`}
+                    onClose={closeAbraModal}
+                    size="md"
+                    footer={(
+                        <>
+                            <button
+                                type="button"
+                                className="btn-cancel"
+                                onClick={closeAbraModal}
+                                disabled={flexiSyncing}
+                            >
+                                Zrušit
+                            </button>
+                            <button
+                                type="button"
+                                className="btn-submit"
+                                onClick={sendToAbra}
+                                disabled={flexiSyncing || selectedUserIds.size === 0}
+                            >
+                                {flexiSyncing
+                                    ? 'Posílám…'
+                                    : `Odeslat (${selectedUserIds.size})`}
+                            </button>
+                        </>
+                    )}
+                >
+                    <p className="modal-hint">
+                        Hours-only vstupy (fond, odpracováno, směny, poměrná mzda, DPP).
+                        PPP a příplatky dopočítá ABRA. Automatika je vypnutá.
+                    </p>
+                    <label className="payroll-abra-select-all">
+                        <input
+                            type="checkbox"
+                            checked={allSelected}
+                            onChange={toggleSelectAll}
+                        />
+                        Vybrat všechny ({selectableRows.length})
+                    </label>
+                    <ul className="payroll-abra-people">
+                        {selectableRows.map((row) => (
+                            <li key={row.user_id}>
+                                <label>
+                                    <input
+                                        type="checkbox"
+                                        checked={selectedUserIds.has(row.user_id)}
+                                        onChange={() => toggleSelectUser(row.user_id)}
+                                    />
+                                    <span>{row.jmeno}</span>
+                                    <span className="payroll-abra-meta">
+                                        {formatNumber(row.odpracovano_h)} h
+                                        {' · '}
+                                        {formatKc(row.hpp_dpp?.soucet_cista)}
+                                    </span>
+                                </label>
+                            </li>
+                        ))}
+                    </ul>
+                    {flexiSyncMsg && (
+                        <p className="payroll-abra-result">{flexiSyncMsg}</p>
+                    )}
+                </Modal>
+            )}
 
             {showPenalizaceModal && (
                 <Modal
