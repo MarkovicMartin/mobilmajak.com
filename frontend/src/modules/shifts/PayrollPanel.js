@@ -265,6 +265,9 @@ function PayrollPanel({ month, onExport }) {
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
     const [expandedId, setExpandedId] = useState(null);
+    const [selectedUserIds, setSelectedUserIds] = useState(() => new Set());
+    const [flexiSyncing, setFlexiSyncing] = useState(false);
+    const [flexiSyncMsg, setFlexiSyncMsg] = useState('');
     const [showOdmenaModal, setShowOdmenaModal] = useState(false);
     const [showPenalizaceModal, setShowPenalizaceModal] = useState(false);
     const [savingOdmena, setSavingOdmena] = useState(false);
@@ -334,6 +337,72 @@ function PayrollPanel({ month, onExport }) {
         }, 0),
         [rows],
     );
+
+    const selectableRows = useMemo(
+        () => rows.filter((r) => !r.is_brigadnik),
+        [rows],
+    );
+    const allSelected = selectableRows.length > 0
+        && selectableRows.every((r) => selectedUserIds.has(r.user_id));
+
+    const toggleSelectUser = useCallback((userId) => {
+        setSelectedUserIds((prev) => {
+            const next = new Set(prev);
+            if (next.has(userId)) next.delete(userId);
+            else next.add(userId);
+            return next;
+        });
+    }, []);
+
+    const toggleSelectAll = useCallback(() => {
+        setSelectedUserIds((prev) => {
+            if (selectableRows.length > 0
+                && selectableRows.every((r) => prev.has(r.user_id))) {
+                return new Set();
+            }
+            return new Set(selectableRows.map((r) => r.user_id));
+        });
+    }, [selectableRows]);
+
+    const sendToAbra = useCallback(async () => {
+        const ids = [...selectedUserIds];
+        if (!ids.length || !month) return;
+        const ok = window.confirm(
+            `Poslat hours-only vstupy do ABRA Flexi pro ${ids.length} osob(y)?\n`
+            + 'PPP a příplatky dopočítá ABRA. Automatika je vypnutá.',
+        );
+        if (!ok) return;
+        setFlexiSyncing(true);
+        setFlexiSyncMsg('');
+        try {
+            const res = await fetch('/api/shifts/payroll/flexi-sync/', {
+                method: 'POST',
+                credentials: 'include',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    mesic: month,
+                    user_ids: ids,
+                    apply: true,
+                    hours_only: true,
+                }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                throw new Error(data.error || 'Chyba Flexi sync');
+            }
+            const nOk = (data.ok || []).length;
+            const nErr = (data.errors || []).length;
+            const errHint = nErr
+                ? ` Chyby: ${(data.errors || []).map((e) => `${e.user_id}: ${e.error}`).join('; ')}`
+                : '';
+            setFlexiSyncMsg(`ABRA: OK ${nOk}, chyby ${nErr}.${errHint}`);
+            if (nOk) setSelectedUserIds(new Set());
+        } catch (e) {
+            setFlexiSyncMsg(e.message || 'Chyba Flexi sync');
+        } finally {
+            setFlexiSyncing(false);
+        }
+    }, [month, selectedUserIds]);
 
     const loadPayroll = useCallback(async (options = {}) => {
         const { force = false } = options;
@@ -764,6 +833,11 @@ function PayrollPanel({ month, onExport }) {
         loadDobropisySummary();
         loadVydejkySummary();
     }, [loadPayroll, loadDiscountedSummary, loadDobropisySummary, loadVydejkySummary]);
+
+    useEffect(() => {
+        setSelectedUserIds(new Set());
+        setFlexiSyncMsg('');
+    }, [month]);
 
     useEffect(() => {
         if (!month) return;
@@ -1480,6 +1554,15 @@ function PayrollPanel({ month, onExport }) {
                     >
                         + Štít
                     </button>
+                    <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={sendToAbra}
+                        disabled={flexiSyncing || selectedUserIds.size === 0}
+                        title="Zapíše hours-only vstupy do Flexi (PPP/příplatky počítá ABRA)"
+                    >
+                        {flexiSyncing ? 'Posílám…' : `Pošli do ABRA (${selectedUserIds.size})`}
+                    </button>
                     {onExport && (
                         <button type="button" className="btn-export" onClick={onExport}>
                             📊 Export
@@ -1489,6 +1572,7 @@ function PayrollPanel({ month, onExport }) {
             </div>
 
             {loading && <p className="payroll-loading-inline">Aktualizuji data…</p>}
+            {flexiSyncMsg && <p className="payroll-loading-inline">{flexiSyncMsg}</p>}
 
             <p className="payroll-hint">
                 Rozklikněte řádek pro detail (vedoucí, cestovné, přesčas, provize).
@@ -1496,7 +1580,8 @@ function PayrollPanel({ month, onExport }) {
                 Přesčas = stejná sazba × hodiny nad fondem. Dýška = obrat P63615 (1 bod = 1 Kč).
                 Cestovné a manuální bonus se do sazby přesčasu nepřičítají.
                 HPP/DPP je jen rozpad čisté na výplatnici (min. mzda + příplatky
-                134,40 Kč/h nahoru / DPP do 11 999 Kč; daň z úhrnu na 100 Kč nahoru).
+                z PP průměru za minulé kalendářní čtvrtletí / DPP do 11 999 Kč).
+                Pošli do ABRA = hours-only vstupy pro zaškrtnuté (automatika vypnutá).
             </p>
 
             {error && <div className="error-message">{error}</div>}
@@ -1884,6 +1969,15 @@ function PayrollPanel({ month, onExport }) {
                     <thead>
                         <tr>
                             <th className="col-expand" />
+                            <th className="col-select">
+                                <input
+                                    type="checkbox"
+                                    checked={allSelected}
+                                    onChange={toggleSelectAll}
+                                    aria-label="Vybrat všechny (HPP)"
+                                    title="Vybrat všechny (HPP)"
+                                />
+                            </th>
                             <th>Jméno</th>
                             <th>Odprac. h</th>
                             <th>Fixní</th>
@@ -1897,6 +1991,7 @@ function PayrollPanel({ month, onExport }) {
                     <tbody>
                         {rows.map((row) => {
                             const isOpen = expandedId === row.user_id;
+                            const canSelect = !row.is_brigadnik;
                             return (
                                 <React.Fragment key={row.user_id}>
                                     <tr className={isOpen ? 'row-expanded' : ''}>
@@ -1909,6 +2004,16 @@ function PayrollPanel({ month, onExport }) {
                                             >
                                                 {isOpen ? '▼' : '▶'}
                                             </button>
+                                        </td>
+                                        <td className="col-select">
+                                            {canSelect ? (
+                                                <input
+                                                    type="checkbox"
+                                                    checked={selectedUserIds.has(row.user_id)}
+                                                    onChange={() => toggleSelectUser(row.user_id)}
+                                                    aria-label={`Vybrat ${row.jmeno}`}
+                                                />
+                                            ) : null}
                                         </td>
                                         <td className="col-name">
                                             {row.jmeno}
@@ -1987,7 +2092,7 @@ function PayrollPanel({ month, onExport }) {
                                     </tr>
                                     {isOpen && (
                                         <tr className="detail-row">
-                                            <td colSpan={9}>
+                                            <td colSpan={10}>
                                                 <div className="payroll-detail-full">
                                     {renderBrigadnikSouhrn(row)}
                                     {renderMzdaSouhrn(row)}
@@ -2015,7 +2120,7 @@ function PayrollPanel({ month, onExport }) {
                     {rows.length > 0 && (
                         <tfoot>
                             <tr className="payroll-tfoot">
-                                <td colSpan={5} className="tfoot-label">Součet</td>
+                                <td colSpan={6} className="tfoot-label">Součet</td>
                                 <td className="col-celkem"><strong>{formatPoints(soucetBodu)}</strong></td>
                                 <td className="col-celkem">{formatKc(soucetHppHruba)}</td>
                                 <td className="col-celkem">{formatKc(soucetDppHruba)}</td>

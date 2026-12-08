@@ -556,7 +556,8 @@ def build_hours_only_expectation(plan: FlexiPayrollPlan) -> dict[str, Any]:
         'app_vikend_h': plan.vikend_h,
         'app_vikend_kc': plan.vikend_priplatek_hruba,
         'app_svatek_kc': plan.svatek_priplatek_hruba,
-        'app_zvlastni_kc': plan.zvlastni_priplatek_hruba + plan.svatek_priplatek_hruba,
+        'app_svatek_h': plan.svatek_h,
+        'app_zvlastni_kc': plan.zvlastni_priplatek_hruba,
     }
 
 
@@ -757,6 +758,10 @@ def load_month_smeny(client, *, osoba_id: str, rok: int, mesic: int) -> list[dic
     )
 
 
+# Automatický zápis do Flexi — připraveno, default OFF (jen manuální Pošli do ABRA).
+FLEXI_PAYROLL_AUTO_SYNC = False
+
+
 def build_flexi_writes(
     plan: FlexiPayrollPlan,
     *,
@@ -765,8 +770,14 @@ def build_flexi_writes(
     dpp_hlav_id: str,
     components: list[dict],
     smeny: list[dict],
+    hours_only: bool = True,
 ) -> dict[str, list[dict]]:
-    """Sestaví PUT payloady pro smena + mzdova-slozka."""
+    """Sestaví PUT payloady pro smena + mzdova-slozka.
+
+    hours_only=True (default): jen vstupy (fond, odprac., směny, ZÁKLAD, poměrná mzda,
+    DPP, hodiny SVÁTEK). PPP/příplatky Kč nechá ABRA. ZVLÁŠTNÍ se při hours_only
+    nezapisuje — dorovnání řeší účetní / plný sync.
+    """
     smena_updates: list[dict] = []
     for it in smeny:
         pp = str(it.get('pracPom') or '')
@@ -860,19 +871,10 @@ def build_flexi_writes(
                 kod_h, FLEXI_DPP_TYP, dpp_hlav_id,
                 {'hodiny': f'{plan.dpp_hodiny:.1f}', 'zmenaCasu': 'true'},
             ))
-    # Svátek: jen skutečná práce o svátku. 0 = nebyl v práci → vynulovat i staré ABRA hodnoty.
+    # Svátek hodiny = vstup (skutečná práce). 0 = vynulovat staré ABRA hodnoty.
     slozky.append(upd_or_create(
         'SVÁTEK', FLEXI_HPP_TYP, hpp_hlav_id,
         {'hodiny': f'{plan.svatek_h:.1f}', 'zmenaCasu': 'true'},
-    ))
-    slozky.append(upd_or_create(
-        'PŘIPLATEK ZA SVÁTEK', FLEXI_HPP_TYP, hpp_hlav_id,
-        {
-            'hodiny': f'{plan.svatek_h:.1f}',
-            'castMzd': f'{plan.svatek_priplatek_hruba:.1f}',
-            'zmenaCasu': 'true',
-            'zmenaCastMzd': 'true',
-        },
     ))
     if plan.dpp_hodiny > 0:
         slozky.append(upd_or_create(
@@ -885,37 +887,47 @@ def build_flexi_writes(
                 'zmenaCastMzd': 'true',
             },
         ))
-    # Příplatky — vždy zapsat (i 0), ať nezůstanou stará ABRA čísla
-    slozky.append(upd_or_create(
-        KOD_PRESCAS, FLEXI_HPP_TYP, hpp_hlav_id,
-        {
-            'hodiny': f'{plan.prescas_h:.1f}',
-            'castkaHod': f'{float(PRIPLATEK_SAZBA_H):.1f}',
-            'castMzd': f'{plan.prescas_priplatek_hruba:.1f}',
-            'zmenaCasu': 'true',
-            'zmenaCastMzd': 'true',
-        },
-    ))
-    slozky.append(upd_or_create(
-        KOD_VIKEND, FLEXI_HPP_TYP, hpp_hlav_id,
-        {
-            'hodiny': f'{plan.vikend_h:.1f}',
-            'castkaHod': f'{float(PRIPLATEK_SAZBA_H):.1f}',
-            'castMzd': f'{plan.vikend_priplatek_hruba:.1f}',
-            'zmenaCasu': 'true',
-            'zmenaCastMzd': 'true',
-        },
-    ))
-    zvlastni_cast = plan.zvlastni_priplatek_hruba + plan.svatek_priplatek_hruba
-    # zvláštní vždy (i 0), včetně svátku 100 %
-    slozky.append(upd_or_create(
-        KOD_ZVLASNÍ, FLEXI_HPP_TYP, hpp_hlav_id,
-        {
-            'hodiny': '0.0',
-            'castMzd': f'{zvlastni_cast:.1f}',
-            'zmenaCastMzd': 'true',
-        },
-    ))
+    if not hours_only:
+        # Plný sync: příplatky Kč + zvláštní (svátek Kč je samostatný řádek, ne ve ZVLÁŠTNÍ).
+        slozky.append(upd_or_create(
+            'PŘIPLATEK ZA SVÁTEK', FLEXI_HPP_TYP, hpp_hlav_id,
+            {
+                'hodiny': f'{plan.svatek_h:.1f}',
+                'castMzd': f'{plan.svatek_priplatek_hruba:.1f}',
+                'zmenaCasu': 'true',
+                'zmenaCastMzd': 'true',
+            },
+        ))
+        slozky.append(upd_or_create(
+            KOD_PRESCAS, FLEXI_HPP_TYP, hpp_hlav_id,
+            {
+                'hodiny': f'{plan.prescas_h:.1f}',
+                'castkaHod': f'{float(PRIPLATEK_SAZBA_H):.1f}',
+                'castMzd': f'{plan.prescas_priplatek_hruba:.1f}',
+                'zmenaCasu': 'true',
+                'zmenaCastMzd': 'true',
+            },
+        ))
+        slozky.append(upd_or_create(
+            KOD_VIKEND, FLEXI_HPP_TYP, hpp_hlav_id,
+            {
+                'hodiny': f'{plan.vikend_h:.1f}',
+                'castkaHod': f'{float(PRIPLATEK_SAZBA_H):.1f}',
+                'castMzd': f'{plan.vikend_priplatek_hruba:.1f}',
+                'zmenaCasu': 'true',
+                'zmenaCastMzd': 'true',
+            },
+        ))
+        # Zvláštní = zbytek HPP nad poměrnou + zákonné příplatky (bez svátku Kč).
+        # Málo hodin → nízká poměrná mzda → zvláštní dorovná na hpp_hruba.
+        slozky.append(upd_or_create(
+            KOD_ZVLASNÍ, FLEXI_HPP_TYP, hpp_hlav_id,
+            {
+                'hodiny': '0.0',
+                'castMzd': f'{plan.zvlastni_priplatek_hruba:.1f}',
+                'zmenaCastMzd': 'true',
+            },
+        ))
 
     return {'smena': smena_updates, 'mzdova-slozka': slozky}
 
@@ -972,8 +984,12 @@ def sync_user_month(
     apply: bool = False,
     client=None,
     vypocet: bool = True,
+    hours_only: bool = True,
 ) -> dict[str, Any]:
-    """Připraví plán; při apply=True zapíše do Flexi (+ volitelně Vypočti mzdy)."""
+    """Připraví plán; při apply=True zapíše do Flexi (+ volitelně Vypočti mzdy).
+
+    Default hours_only=True: jen vstupy, PPP/příplatky počítá ABRA.
+    """
     from finance.flexi_client import FlexiClient
 
     user = resolve_web_user(user_ref)
@@ -1007,6 +1023,7 @@ def sync_user_month(
         dpp_hlav_id=pomery['dpp'],
         components=components,
         smeny=smeny,
+        hours_only=hours_only,
     )
 
     result = {
@@ -1016,6 +1033,7 @@ def sync_user_month(
         'osoba_hlav_id': hlav_id,
         'pomery': pomery,
         'writes': writes,
+        'hours_only': hours_only,
         'applied': False,
         'flexi_results': None,
         'vypocet': None,
@@ -1054,8 +1072,9 @@ def format_plan_report(result: dict[str, Any]) -> str:
         f"  přesčas {plan.prescas_h:g} h → {plan.prescas_priplatek_hruba:g} Kč",
         f"  víkend  {plan.vikend_h:g} h → {plan.vikend_priplatek_hruba:g} Kč",
         f"  svátek {plan.svatek_h:g} h → {plan.svatek_priplatek_hruba:g} Kč"
-        f" (100 % odměny, ne fond; ve ZVLÁŠTNÍ)",
-        f"  zvláštní         → {plan.zvlastni_priplatek_hruba + plan.svatek_priplatek_hruba:g} Kč",
+        f" (100 % odměny, ne fond; řádek PŘIPLATEK ZA SVÁTEK)",
+        f"  zvláštní         → {plan.zvlastni_priplatek_hruba:g} Kč"
+        f" (dorovnání HPP; bez svátku)",
         f"Asserty: {'OK' if not plan.assertions else 'WARN'} ({len(plan.assertions)})"
         + ((': ' + '; '.join(plan.assertions)) if plan.assertions else ''),
         f"Zápis smena: {len(result['writes'].get('smena') or [])}  |  "

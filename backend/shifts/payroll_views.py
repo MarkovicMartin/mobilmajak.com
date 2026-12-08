@@ -665,3 +665,79 @@ def attendance_today_board(request):
     if denied:
         return denied
     return Response(build_today_work_board())
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def payroll_flexi_sync(request):
+    """Manuální zápis výplaty do ABRA Flexi pro vybrané user_ids.
+
+    Body: { mesic: YYYY-MM, user_ids: [int], apply?: true, hours_only?: true }.
+    Default hours_only=True (jen vstupy; PPP/příplatky počítá ABRA).
+    Automatika FLEXI_PAYROLL_AUTO_SYNC je OFF — tento endpoint je jediná cesta z UI.
+    """
+    denied = _require_admin(request)
+    if denied:
+        return denied
+
+    from .flexi_payroll_sync import (
+        FLEXI_PAYROLL_AUTO_SYNC,
+        FlexiPayrollSyncError,
+        sync_user_month,
+    )
+
+    body = request.data if isinstance(request.data, dict) else {}
+    mesic = (body.get('mesic') or '').strip()
+    if not mesic or not _parse_mesic(mesic):
+        return Response({'error': 'Neplatný mesic (YYYY-MM)'}, status=status.HTTP_400_BAD_REQUEST)
+
+    raw_ids = body.get('user_ids') or []
+    if not isinstance(raw_ids, list) or not raw_ids:
+        return Response({'error': 'Chybí user_ids'}, status=status.HTTP_400_BAD_REQUEST)
+    try:
+        user_ids = [int(x) for x in raw_ids]
+    except (TypeError, ValueError):
+        return Response({'error': 'user_ids musí být čísla'}, status=status.HTTP_400_BAD_REQUEST)
+
+    apply = body.get('apply', True)
+    if isinstance(apply, str):
+        apply = apply.lower() in ('1', 'true', 'yes')
+    hours_only = body.get('hours_only', True)
+    if isinstance(hours_only, str):
+        hours_only = hours_only.lower() in ('1', 'true', 'yes')
+
+    results = []
+    errors = []
+    for uid in user_ids:
+        try:
+            result = sync_user_month(
+                mesic=mesic,
+                user_ref=str(uid),
+                apply=bool(apply),
+                hours_only=bool(hours_only),
+            )
+            plan = result.get('plan')
+            totals = result.get('mzda_totals') or {}
+            results.append({
+                'user_id': uid,
+                'jmeno': getattr(plan, 'jmeno', None) or (result.get('osoba') or {}).get('nazev'),
+                'applied': bool(result.get('applied')),
+                'hours_only': bool(result.get('hours_only')),
+                'assertions': list(getattr(plan, 'assertions', None) or []),
+                'dobirka': totals.get('dobirka'),
+                'hrubaMzda': totals.get('hrubaMzda'),
+                'cistaMzda': totals.get('cistaMzda'),
+            })
+        except FlexiPayrollSyncError as exc:
+            errors.append({'user_id': uid, 'error': str(exc)})
+        except Exception as exc:
+            errors.append({'user_id': uid, 'error': str(exc)})
+
+    return Response({
+        'mesic': mesic,
+        'apply': bool(apply),
+        'hours_only': bool(hours_only),
+        'auto_sync_enabled': bool(FLEXI_PAYROLL_AUTO_SYNC),
+        'ok': results,
+        'errors': errors,
+    })

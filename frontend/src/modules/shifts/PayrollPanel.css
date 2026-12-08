@@ -101,6 +101,12 @@
     border-bottom: none;
 }
 
+.payroll-table .col-select {
+    width: 36px;
+    text-align: center;
+    vertical-align: middle;
+}
+
 .payroll-table .col-expand {
     width: 2.5rem;
     text-align: center;

@@ -1,5 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { SegmentControl } from '../../components/ui';
 import api from '../../services/api';
+
+const STAV_OPTIONS = [
+    { id: 'otevreno', label: 'Otevřené' },
+    { id: 'vyreseno', label: 'Vyřešené' },
+];
 
 const SYMPLIO_KATALOG_URL = (kod) =>
     `https://www.mobilmajak.cz/admin/katalog/vyhledavani?p%5Bhledat%5D=${encodeURIComponent(kod)}`;
@@ -56,13 +62,13 @@ export default function KategorieZboziAutomatizace() {
                 a prázdného dodavatele nastaví na PARTNER PL. Sem patří i starší fronta zakládání:
                 fotka, cena, popis, chybějící list, nejasná řada.
             </p>
-            <div className="kz-month kz-filter">
-                <button type="button" onClick={() => setStav('otevreno')} disabled={stav === 'otevreno'}>
-                    Otevřené
-                </button>
-                <button type="button" onClick={() => setStav('vyreseno')} disabled={stav === 'vyreseno'}>
-                    Vyřešené
-                </button>
+            <div className="kz-filter">
+                <SegmentControl
+                    options={STAV_OPTIONS}
+                    value={stav}
+                    onChange={setStav}
+                    ariaLabel="Stav problémů karet"
+                />
             </div>
             {error && <p className="kz-error">{error}</p>}
             {loading && <p>Načítám problémy…</p>}

@@ -503,14 +503,13 @@ def build_hours_cache_for_overview(rok, referencni_datum=None) -> dict:
     Agregace hodin ze směn pro přehled dovolené – max. ~15 dotazů místo stovek.
     Klíč: (rok, měsíc) → {user_id: {odpracovano_h, dovolena_h, …}}.
     """
-    from .payroll_service import aggregate_hours_by_user, _subtract_months
+    from .payroll_service import aggregate_hours_by_user, predchozi_kalendarni_ctvrtleti
 
     if referencni_datum is None:
         referencni_datum = date.today()
     ref_mesic = _reference_month_for_prumer(rok, referencni_datum)
     month_keys = {(rok, m) for m in range(1, 13)}
-    for i in range(1, 4):
-        month_keys.add(_subtract_months(rok, ref_mesic, i))
+    month_keys.update(predchozi_kalendarni_ctvrtleti(rok, ref_mesic))
     return {
         (y, m): aggregate_hours_by_user(y, m)
         for (y, m) in month_keys

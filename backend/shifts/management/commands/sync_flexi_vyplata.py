@@ -34,6 +34,11 @@ class Command(BaseCommand):
             action='store_true',
             help='Zapsat do Flexi (bez tohoto přepínače jen dry-run)',
         )
+        parser.add_argument(
+            '--full',
+            action='store_true',
+            help='Zapsat i příplatky/zvláštní (default je hours-only vstupy)',
+        )
 
     def handle(self, *args, **options):
         try:
@@ -42,6 +47,7 @@ class Command(BaseCommand):
                 user_ref=options['user'],
                 osbcis=(options.get('osbcis') or '').strip() or None,
                 apply=bool(options['apply']),
+                hours_only=not bool(options.get('full')),
             )
         except FlexiPayrollSyncError as exc:
             raise CommandError(str(exc)) from exc

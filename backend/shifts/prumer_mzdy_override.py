@@ -1,7 +1,7 @@
 """Ruční hodiny a fixní výplata pro průměr dovolené – jen DB (admin UI).
 
 Starý JSON `data/prumer_mzdy_override.json` (import z Excelů) je smazaný a nepoužívá se.
-Bez DB řádku = průměr jen z živých směn / výplat za 3 předchozí měsíce.
+Bez DB řádku = průměr jen z živých směn / výplat za minulé kalendářní čtvrtletí.
 """
 from pathlib import Path
 

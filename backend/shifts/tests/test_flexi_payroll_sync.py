@@ -219,6 +219,58 @@ class BuildPlanFromRowTests(SimpleTestCase):
         self.assertEqual(plan.prescas_priplatek_hruba, 210.0)
         self.assertEqual(plan.svatek_priplatek_hruba, 1680.0)
 
+    def test_low_hours_zvlastni_dorovna_hpp(self):
+        """Málo hodin → nízká poměrná mzda → zvláštní dorovná na hpp_hruba (bez zdvojení svátku)."""
+        row = {
+            'user_id': 99,
+            'jmeno': 'Low Hours',
+            'fondu_h': 160,
+            'odpracovano_h': 80.0,  # polovina fondu
+            'svatek_h': 8.0,
+            'prescas_h': 0.0,
+            'vikend_h': 16.0,
+            'hpp_dpp': {
+                'dpp_hodiny': 0.0,
+                'dpp_hruba': 0.0,
+                'dpp_sazba_h': 480.0,
+                'hpp_hruba': 22400.0,  # min. HPP
+                'vikend_h': 16.0,
+                'svatek_priplatek_hruba': 1076.0,
+                'prescas_priplatek_hruba': 0.0,
+                'vikend_priplatek_hruba': 215.0,
+            },
+        }
+        plan = build_plan_from_payroll_row(
+            row, mesic='2026-11', rok=2026, mesic_cislo=11, hpp_shifts=[],
+        )
+        # poměrná 22400/160×80 = 11200
+        self.assertEqual(plan.mesicni_mzda_kc, 11200.0)
+        # 22400 - 11200 - 0 - 215 - 1076 = 9909
+        self.assertEqual(plan.zvlastni_priplatek_hruba, 9909.0)
+        self.assertGreater(plan.zvlastni_priplatek_hruba, 0)
+        # Součet vstupů = hpp (validate_plan)
+        self.assertEqual(plan.assertions, [])
+        # Zápis plného syncu: ZVLÁŠTNÍ bez svátku
+        writes = build_flexi_writes(
+            plan,
+            osoba_id='71',
+            hpp_hlav_id='104',
+            dpp_hlav_id='105',
+            components=[],
+            smeny=[],
+            hours_only=False,
+        )
+        zv = next(
+            w for w in writes['mzdova-slozka']
+            if w.get('cisMzdSloz') == 'code:ZVLÁŠTNÍ PŘÍPLATEK'
+        )
+        self.assertEqual(zv['castMzd'], '9909.0')
+        svatek_p = next(
+            w for w in writes['mzdova-slozka']
+            if w.get('cisMzdSloz') == 'code:PŘIPLATEK ZA SVÁTEK'
+        )
+        self.assertEqual(svatek_p['castMzd'], '1076.0')
+
 
 class BuildFlexiWritesTests(SimpleTestCase):
     def test_zaklad_fond_a_mzda_pomerova(self):
@@ -301,6 +353,7 @@ class BuildFlexiWritesTests(SimpleTestCase):
             dpp_hlav_id='105',
             components=components,
             smeny=smeny,
+            hours_only=False,
         )
         by_id = {w['id']: w for w in writes['mzdova-slozka'] if 'id' in w}
         self.assertEqual(by_id['1']['hodiny'], '160.0')  # FOND PRACOVNÍ DOBY = zákonný fond
@@ -317,6 +370,73 @@ class BuildFlexiWritesTests(SimpleTestCase):
         self.assertEqual(by_id['5']['hodiny'], '25.0')
         self.assertEqual(by_id['5']['castMzd'], '11999.0')
         self.assertEqual(len(writes['smena']), 2)
+        # ZVLÁŠTNÍ = jen zvlastni (11548), bez svátku 1613
+        created_zv = [
+            w for w in writes['mzdova-slozka']
+            if w.get('cisMzdSloz') == 'code:ZVLÁŠTNÍ PŘÍPLATEK'
+        ]
+        self.assertEqual(len(created_zv), 1)
+        self.assertEqual(created_zv[0]['castMzd'], '11548.0')
+        self.assertNotEqual(created_zv[0]['castMzd'], '13161.0')  # 11548+1613
+
+    def test_hours_only_skips_priplatky_a_zvlastni(self):
+        plan = FlexiPayrollPlan(
+            mesic='2026-11',
+            rok=2026,
+            mesic_cislo=11,
+            user_id=2,
+            jmeno='X',
+            fondu_h=160.0,
+            odpracovano_h_ucetni=100.0,
+            smeny_h=100.0,
+            dpp_hodiny=0.0,
+            hpp_hruba=22400.0,
+            svatek_priplatek_hruba=500.0,
+            prescas_priplatek_hruba=100.0,
+            vikend_priplatek_hruba=50.0,
+            zvlastni_priplatek_hruba=7750.0,
+            hpp_shifts=[
+                ShiftInterval(datetime(2026, 11, d, 8, 0), datetime(2026, 11, d, 18, 0))
+                for d in range(1, 11)
+            ],
+            dpp_shifts=[],
+        )
+        plan.smeny_h = round(sum(s.hours for s in plan.hpp_shifts), 4)
+        components = [
+            {
+                'id': '1',
+                'kod': 'FOND PRACOVNÍ DOBY',
+                'pracPom': f'code:{FLEXI_HPP_TYP}',
+                'osoba': [{'id': '71'}],
+            },
+            {
+                'id': '4',
+                'kod': 'MĚSÍČNÍ MZDA',
+                'pracPom': f'code:{FLEXI_HPP_TYP}',
+                'osoba': [{'id': '71'}],
+            },
+            {
+                'id': '4b',
+                'kod': 'MĚSÍČNÍ MZDA ZÁKLAD',
+                'pracPom': f'code:{FLEXI_HPP_TYP}',
+                'osoba': [{'id': '71'}],
+            },
+        ]
+        writes = build_flexi_writes(
+            plan,
+            osoba_id='71',
+            hpp_hlav_id='104',
+            dpp_hlav_id='105',
+            components=components,
+            smeny=[],
+            hours_only=True,
+        )
+        codes = {w.get('cisMzdSloz') for w in writes['mzdova-slozka']}
+        updated_ids = {w['id'] for w in writes['mzdova-slozka'] if 'id' in w}
+        self.assertIn('1', updated_ids)
+        self.assertNotIn('code:ZVLÁŠTNÍ PŘÍPLATEK', codes)
+        self.assertNotIn('code:PŘÍPLATEK ZA PŘESČAS', codes)
+        self.assertNotIn('code:PŘIPLATEK ZA SVÁTEK', codes)
 
 
 class ParseMesicTests(SimpleTestCase):

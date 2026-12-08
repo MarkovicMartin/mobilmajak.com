@@ -195,7 +195,7 @@ def quantize_dpp_hours(ideal_kc):
 def resolve_priplatek_sazba_h(prumer_h=None, fondu_h=None):
     """
     Základ příplatků = pracovněprávní hodinový průměr (app: průměr výplaty/h
-    za 3 předchozí měsíce, stejně jako u dovolené). Nesmí klesnout pod
+    za minulé kalendářní čtvrtletí, stejně jako u dovolené). Nesmí klesnout pod
     hodinovou minimální mzdu (22400 / fond). Bez průměru → fallback 134,40.
     """
     fond = _dec(fondu_h) if fondu_h not in (None, '') else Decimal('160')
@@ -464,7 +464,7 @@ def attach_hpp_dpp_to_row(row):
     if row.get('is_brigadnik'):
         row['hpp_dpp'] = None
         return row
-    # PP průměr = stejné okno jako průměr dovolené (3 předchozí měsíce)
+    # PP průměr = stejné okno jako průměr dovolené (minulé kalendářní čtvrtletí)
     prumer = row.get('prumer_dovolena_h') or row.get('prumer_fixni_h') or 0
     row['hpp_dpp'] = recommend_hpp_dpp(
         row.get('celkem_body') or 0,

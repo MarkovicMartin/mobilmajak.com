@@ -73,6 +73,7 @@ urlpatterns = [
     path('payroll/stit/', payroll_views.payroll_stit, name='payroll_stit'),
     path('payroll/manual-revision/', payroll_views.payroll_manual_revision, name='payroll_manual_revision'),
     path('payroll/merge-manual/', payroll_views.payroll_merge_manual, name='payroll_merge_manual'),
+    path('payroll/flexi-sync/', payroll_views.payroll_flexi_sync, name='payroll_flexi_sync'),
 
     # Docházka log (ADMIN) + stav pro zaměstnance
     path('attendance/log/', payroll_views.attendance_log, name='attendance_log'),

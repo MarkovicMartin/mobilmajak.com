@@ -15,7 +15,7 @@ Z `build_payroll_preview` / `hpp_dpp` pro daný měsíc a uživatele:
 | `fondu_h` | Zákonný fond měsíce (např. 160) |
 | `odpracovano_h` | HPP: fyzické hodiny (svátek **ne** 2×). Brigádník: svátek stále 2× do sazby/h |
 | Flexi odprac / mzda h | = `odpracovano_h` (stejné fyzické h) |
-| `svatek_h` / příplatek | Reálné h na svátku; **100 % odměny** (PŘÍPLATEK ZA SVÁTEK / ZVLÁŠTNÍ), ne navýšení hodin |
+| `svatek_h` / příplatek | Reálné h na svátku; **100 % odměny** (řádek PŘIPLATEK ZA SVÁTEK), ne navýšení hodin ani ZVLÁŠTNÍ |
 | UI „K výplatě“ | `soucet_cista` HPP+DPP ≈ Flexi **dobírka** |
 | `smeny_h` | Součet aktivních HPP směn (reálný čas) |
 | `dpp_hodiny` / `dpp_hruba` / `dpp_sazba_h` | DPP blok (syntetický) |
@@ -32,10 +32,10 @@ Konstanty:
 ### Příplatky z průměru (ne pevných 134,40)
 
 Zákon: % z **průměrného hodinového výdělku** (přesčas 25 %, so/ne 10 %, svátek 100 %).  
-ABRA počítá průměr z předchozího **kalendářního čtvrtletí** (hrubá / odpracované h).  
-App používá stejné okno jako průměr dovolené: **3 předchozí měsíce** výplaty/`h` (`prumer_dovolena_h`), floor = `22400/fond`.  
-Bez průměru → fallback 134,40 Kč/h.  
-Od 4. výplaty v nových pravidlech (typicky od ledna po 3 měsících dat) by měl průměr sedět s Flexi.
+ABRA i app počítají průměr z předchozího **kalendářního čtvrtletí** (ZP § 354):  
+říjen–prosinec → červenec–září atd. (`predchozi_kalendarni_ctvrtleti`, `prumer_dovolena_h`).  
+Floor = `22400/fond`. Bez průměru → fallback 134,40 Kč/h.  
+Čisté srovnání s Flexi PPP po prvním celém čistém Q (často od dubna 2027, pokud Q4 2026 ještě ladíme).
 
 DPP Kč: zaokrouhlení na celé Kč (1 Kč rozdíl je OK).
 
@@ -50,17 +50,23 @@ DPP Kč: zaokrouhlení na celé Kč (1 Kč rozdíl je OK).
 | **MĚSÍČNÍ MZDA** | `odpracovano_h` | **22400** (tarif) | `22400/fond×h` (+ `castkaHod=140`) |
 | **PŘÍPLATEK ZA PŘESČAS** | `prescas_h` | základ % (ABRA) | Kč z průměru × 25 % |
 | **PŘÍPLATEK ZA S+N** | `vikend_h` | základ % (ABRA) | Kč z průměru × 10 % |
-| **ZVLÁŠTNÍ PŘÍPLATEK** | 0 | — | `zvlastni + svatek` |
+| **PŘIPLATEK ZA SVÁTEK** | `svatek_h` | — | `svatek_priplatek_hruba` (100 %) |
+| **ZVLÁŠTNÍ PŘÍPLATEK** | 0 | — | `zvlastni` **bez** svátku |
 
-Odvody = ze součtu **castMzd** měsíční mzdy + příplatků (+ DPP). ZÁKLAD se do hrubé nepočítá podruhé.
+Odvody = ze grubtu **castMzd** měsíční mzdy + příplatků (+ DPP). ZÁKLAD se do hrubé nepočítá podruhé.
 
 **Chyba (Gabriel apply):** do `MĚSÍČNÍ MZDA.zaklMzd` se zapsala poměrná částka — správně tam zůstává 22400, poměrná patří jen do `castMzd`.
 
-`zvlastni` = `hpp_hruba − mesicni_mzda_kc − prescas − vikend − svatek` (≥ 0).
+`zvlastni` = `max(0, hpp_hruba − mesicni_mzda_kc − prescas − vikend − svatek)`.  
+Málo hodin → nízká poměrná mzda → zvláštní dorovná na `hpp_hruba`.  
+**Nesmí** se do ZVLÁŠTNÍ znovu přičítat svátek (zdvojení s PŘIPLATEK ZA SVÁTEK).
 
 **Součet HPP ve Flexi (pro kontrolu):**  
-`MĚSÍČNÍ MZDA` + přesčas + víkend + (zvláštní včetně svátku) ≟ `hpp_hruba`  
+`MĚSÍČNÍ MZDA` + přesčas + víkend + svátek + zvláštní ≟ `hpp_hruba`  
 Řádek **ZÁKLAD 22400 se do součtu nepočítá podruhé** (je referenční tarif).
+
+**UI / API:** `POST /api/shifts/payroll/flexi-sync/` + tlačítko **Pošli do ABRA** (checkboxy).  
+Default `hours_only=true`; `FLEXI_PAYROLL_AUTO_SYNC = False`. Plný sync: CLI `--full`.
 
 ## Mapování DPP (`2-DPP`)
 

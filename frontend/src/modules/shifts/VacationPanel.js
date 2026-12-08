@@ -520,7 +520,7 @@ function VacationPanel({ user }) {
                         )}
 
                         <p className="vacation-rate-hint">
-                            Průměr mzdy (jako ve výplatě, včetně přesčasu, bez dopravného a dýška) za poslední 3 měsíce (k {row.prumer_mesice || `${rok}`}):
+                            Průměr mzdy (jako ve výplatě, včetně přesčasu, bez dopravného a dýška) za minulé kalendářní čtvrtletí (k {row.prumer_mesice || `${rok}`}):
                             {' '}<strong>{formatPoints(row.prumer_fixni_h)} bodů/h</strong>
                             {' '}→ výplata dovolené {formatPoints(row.dovolena_sazba_h)} bodů/h
                         </p>

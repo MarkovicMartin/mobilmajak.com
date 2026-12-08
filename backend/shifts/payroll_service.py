@@ -173,19 +173,32 @@ def _subtract_months(rok, mesic, count):
     return y, m
 
 
+def predchozi_kalendarni_ctvrtleti(rok, mesic_cislo):
+    """Minulé kalendářní čtvrtletí dle ZP § 354 / ABRA (3 měsíce od nejstaršího).
+
+    Platí celé následující Q: říjen–prosinec → červenec–září atd.
+    """
+    mesic = int(mesic_cislo)
+    rok = int(rok)
+    q = (mesic - 1) // 3  # 0=Q1 … 3=Q4
+    if q == 0:
+        return [(rok - 1, 10), (rok - 1, 11), (rok - 1, 12)]
+    start = (q - 1) * 3 + 1
+    return [(rok, start), (rok, start + 1), (rok, start + 2)]
+
+
 def _prumer_okno_mesicu(rok, mesic_cislo, override_mesice):
     """
-    Tři měsíce před výplatou, od nejstaršího.
-    Importované hodiny se berou jen pro měsíc, který do okna patří.
+    Minulé kalendářní čtvrtletí (ZP / ABRA), od nejstaršího měsíce.
+    Override hodin jen pro měsíce, které do okna patří.
     """
     by_key = {}
     for row in override_mesice or []:
         by_key[(int(row['rok']), int(row['mesic']))] = row
-    okno = []
-    for i in range(3, 0, -1):
-        y, m = _subtract_months(rok, mesic_cislo, i)
-        okno.append((y, m, by_key.get((y, m))))
-    return okno
+    return [
+        (y, m, by_key.get((y, m)))
+        for y, m in predchozi_kalendarni_ctvrtleti(rok, mesic_cislo)
+    ]
 
 
 def _odpracovano_h_mesic(user_id, rok, mesic_cislo, prodejna_id=None):
@@ -330,7 +343,7 @@ def build_provize_cache_for_prumer(user_ids, rok, ref_mesic):
 def build_prumer_mzdy_cache_for_prumer(user_ids, rok, ref_mesic):
     """
     {(rok, mesic): {user_id: {provize_net, provize_brutto, penalizace_srazka,
-    odmena_mesic, pol_dok_odmena}}} pro průměr dovolené za 3 měsíce před referencí.
+    odmena_mesic, pol_dok_odmena}}} pro průměr za minulé kalendářní čtvrtletí.
     """
     cache = {}
     user_ids = list(user_ids)
@@ -338,8 +351,7 @@ def build_prumer_mzdy_cache_for_prumer(user_ids, rok, ref_mesic):
         return cache
     from users.models import WebUser
     users_by_id = {u.id: u for u in WebUser.objects.filter(id__in=user_ids)}
-    for i in range(1, 4):
-        y, m = _subtract_months(rok, ref_mesic, i)
+    for y, m in predchozi_kalendarni_ctvrtleti(rok, ref_mesic):
         ym = f'{y}-{m:02d}'
         mesic_date = date(y, m, 1)
         users_list = [users_by_id[uid] for uid in user_ids if uid in users_by_id]
@@ -399,10 +411,10 @@ def _fixni_pro_prumer_mesic(user, h, override_row=None, rok=None, mesic_cislo=No
 
 def prumer_fixni_hodinove_body(user, rok, mesic_cislo, hours_cache=None, override_mesice=None):
     """
-    Průměr fixní části (základ + doplňky) / odpracované hodiny za 3 předchozí měsíce.
+    Průměr fixní části (základ + doplňky) / odpracované hodiny za minulé kalendářní Q.
     hours_cache: volitelně {(rok, mesic): hours_map} – vyhne se N× dotazům na směny.
     override_mesice: volitelně [{'rok', 'mesic', 'odpracovano_h', 'fixni_body'?}, ...].
-    Použije se jen měsíc, který spadá do okna 3 předchozích měsíců.
+    Použije se jen měsíc, který spadá do okna minulého kalendářního čtvrtletí.
     Bez fixni_body v override se fixní část bere z profilu uživatele.
     """
     return _prumer_hodinove_body(
@@ -464,7 +476,7 @@ def _prumer_hodinove_body(
 
 
 def prumer_fixni_hodinove_detail(user, rok, mesic_cislo, hours_cache=None, override_mesice=None):
-    """Rozpad průměru za 3 předchozí měsíce – hodiny, fixní body, sazba/h."""
+    """Rozpad průměru za minulé kalendářní čtvrtletí – hodiny, fixní body, sazba/h."""
     return _prumer_hodinove_detail(
         user, rok, mesic_cislo, hours_cache=hours_cache, override_mesice=override_mesice,
         vcetne_provize=False, provize_cache=None,
@@ -576,7 +588,7 @@ def _prumer_hodinove_detail(
         user, rok, mesic_cislo, hours_cache=hours_cache, override_mesice=override_mesice,
         **prumer_kwargs,
     )
-    zdroj = 'prumer_3m'
+    zdroj = 'prumer_ctvrtleti'
     fallback_zaklad = None
     fallback_fond = None
     if any(row is not None for _, _, row in rows):
@@ -915,8 +927,7 @@ def build_payroll_preview(mesic_str, prodejna_id=None, base_only=False):
     prodejny_cache = {p.id: p.nazev for p in Prodejna.objects.all()}
     hours_map = aggregate_hours_by_user(rok, mesic_cislo, prodejna_id)
     hours_cache = {(rok, mesic_cislo): hours_map}
-    for i in range(1, 4):
-        y, m = _subtract_months(rok, mesic_cislo, i)
+    for y, m in predchozi_kalendarni_ctvrtleti(rok, mesic_cislo):
         hours_cache[(y, m)] = aggregate_hours_by_user(y, m, prodejna_id)
 
     users_qs = real_sales_staff_queryset().order_by('jmeno', 'prijmeni')
