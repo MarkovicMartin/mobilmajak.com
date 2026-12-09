@@ -10,7 +10,7 @@ from django.db.models import Count, Q
 from shifts.models import ServisZauceniKapacita, VyjezdNavrh
 from shifts.vyjezd import (
     first_day,
-    je_prodejce_vyjezdu,
+    muze_vyjezdy_ui,
     mesic_nazev,
     notifikuj_zmenu,
     pocet_vyjezdu,
@@ -104,7 +104,8 @@ def can_manage_kapacitu(user, store: Prodejna | None = None) -> bool:
 
 
 def muze_blokovat_zauceni(user) -> bool:
-    if not je_prodejce_vyjezdu(user):
+    # Včetně testovacího prodejce (excluded z reportů), ať jde vyzkoušet UI.
+    if not muze_vyjezdy_ui(user):
         return False
     return getattr(user, 'servis_uroven', 'zadna') in SERVIS_UROVNE_ZAUCENI
 

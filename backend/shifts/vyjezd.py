@@ -149,12 +149,29 @@ def _stores_by_key():
     return by_key
 
 
+def je_technik_bez_vyjezdu(user) -> bool:
+    return store_key(getattr(user, 'prijmeni', '')) in TECHNICI_BEZ_VYJEZDU
+
+
 def je_prodejce_vyjezdu(user) -> bool:
+    """Skutečný prodejce do automatických návrhů / kvót (bez testů a techniků)."""
     if getattr(user, 'role', None) not in ('PRODEJCE', 'VEDOUCI'):
         return False
     if is_excluded_report_user(user=user):
         return False
-    if store_key(getattr(user, 'prijmeni', '')) in TECHNICI_BEZ_VYJEZDU:
+    if je_technik_bez_vyjezdu(user):
+        return False
+    return True
+
+
+def muze_vyjezdy_ui(user) -> bool:
+    """
+    Přístup do záložky Výjezdy (včetně testovacího prodejce).
+    Testovací účty se nepočítají do návrhů, ale můžou si UI vyzkoušet.
+    """
+    if getattr(user, 'role', None) not in ('PRODEJCE', 'VEDOUCI'):
+        return False
+    if je_technik_bez_vyjezdu(user):
         return False
     return True
 
@@ -179,7 +196,7 @@ def eligible_sellers(stores_by_key=None):
 
 
 def zrus_navrhy_mimo_prodejce(rok: int, mesic: int) -> int:
-    """Zruší nepotvrzené návrhy u techniků a testovacích účtů."""
+    """Zruší nepotvrzené návrhy u techniků a testovacích účtů (ne jejich zaučování)."""
     mesic_den = first_day(rok, mesic)
     rows = list(
         VyjezdNavrh.objects.filter(
@@ -187,7 +204,18 @@ def zrus_navrhy_mimo_prodejce(rok: int, mesic: int) -> int:
             stav=VyjezdNavrh.STAV_NAVRH,
         ).select_related('user')
     )
-    zrusit = [row for row in rows if not je_prodejce_vyjezdu(row.user)]
+    zrusit = []
+    for row in rows:
+        if je_prodejce_vyjezdu(row.user):
+            continue
+        # Testovací prodejce si smí nechat zaučování pro zkoušení UI.
+        if (
+            row.typ == VyjezdNavrh.TYP_SERVIS_ZAUCENI
+            and muze_vyjezdy_ui(row.user)
+            and is_excluded_report_user(user=row.user)
+        ):
+            continue
+        zrusit.append(row)
     if not zrusit:
         return 0
     user_ids = {row.user_id for row in zrusit}
@@ -536,7 +564,7 @@ def _obsazeno(navrh: VyjezdNavrh) -> bool:
     return ostatni.exists()
 
 
-def seznam_mesice(rok: int, mesic: int) -> dict:
+def seznam_mesice(rok: int, mesic: int, *, include_excluded: bool = False) -> dict:
     mesic_den = first_day(rok, mesic)
     rows = list(
         VyjezdNavrh.objects.filter(mesic=mesic_den)
@@ -548,6 +576,8 @@ def seznam_mesice(rok: int, mesic: int) -> dict:
     home_names = {store.id: store.nazev for store in stores_by_key.values()}
     skupiny = {}
     for row in rows:
+        if not include_excluded and is_excluded_report_user(user=row.user):
+            continue
         bucket = skupiny.setdefault(row.user_id, {
             'user_id': row.user_id,
             'jmeno': _jmeno(row.user),

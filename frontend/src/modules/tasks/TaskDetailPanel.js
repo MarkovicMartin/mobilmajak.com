@@ -11,6 +11,29 @@ import {
     isPrirazenySop,
     STAV_LABELS,
 } from '../../utils/taskDisplay';
+import { splitTextWithUrls } from '../../utils/linkifyText';
+
+function DodText({ text }) {
+    return (
+        <span className="task-dod-checklist__text">
+            {splitTextWithUrls(text).map((part, i) => (
+                part.type === 'url' ? (
+                    <a
+                        key={`${i}-${part.value}`}
+                        className="task-dod-checklist__link"
+                        href={part.value}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                    >
+                        {part.value}
+                    </a>
+                ) : (
+                    <React.Fragment key={i}>{part.value}</React.Fragment>
+                )
+            ))}
+        </span>
+    );
+}
 
 const TaskDetailPanel = ({
     task,
@@ -288,7 +311,7 @@ const TaskDetailPanel = ({
                                     >
                                         {p.splneno && <i className="fas fa-check" aria-hidden />}
                                     </button>
-                                    <span className="task-dod-checklist__text">{p.text}</span>
+                                    <DodText text={p.text} />
                                 </li>
                             ))}
                         </ul>

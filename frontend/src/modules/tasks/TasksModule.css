@@ -661,10 +661,19 @@
     color: var(--text-primary);
 }
 
+.task-dod-checklist__link {
+    color: var(--brand-navy, #1b2848);
+    word-break: break-all;
+}
+
 .task-dod-checklist__item.is-done .task-dod-checklist__text {
     color: var(--text-muted);
     text-decoration: line-through;
     text-decoration-color: color-mix(in srgb, var(--text-muted) 50%, transparent);
+}
+
+.task-dod-checklist__item.is-done .task-dod-checklist__link {
+    color: inherit;
 }
 
 /* --- Detail panel --- */

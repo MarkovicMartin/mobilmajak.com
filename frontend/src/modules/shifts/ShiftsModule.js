@@ -169,8 +169,6 @@ function ShiftsModule() {
             const adminOnlyViews = new Set(['vacation', 'payroll', 'absent-stores', 'attendance-log']);
             if (adminOnlyViews.has(st.view) && !isAdmin) {
                 setActiveView('calendar');
-            } else if (st.view === 'vyjezdy' && user?.role !== 'ADMIN' && user?.role !== 'VEDOUCI') {
-                setActiveView('calendar');
             } else {
                 setActiveView(st.view);
             }
@@ -421,11 +419,11 @@ function ShiftsModule() {
                             setShiftsSeeAllEmployees(Boolean(enabled));
                         }}
                         onJumpToMonth={setCurrentMonth}
-                        onOpenVyjezdy={canManageShifts ? () => setActiveView('vyjezdy') : null}
+                        onOpenVyjezdy={() => setActiveView('vyjezdy')}
                     />
                 )}
 
-                {activeView === 'vyjezdy' && canManageShifts && (
+                {activeView === 'vyjezdy' && (
                     <VyjezdPanel month={currentMonth} stores={stores} user={user} />
                 )}
 

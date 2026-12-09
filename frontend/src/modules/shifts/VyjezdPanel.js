@@ -34,6 +34,10 @@ function VyjezdPanel({ month, stores, user }) {
     const [zaucovatelId, setZaucovatelId] = useState('');
     const [canManageKapacitu, setCanManageKapacitu] = useState(false);
     const [selectedDates, setSelectedDates] = useState(() => new Set());
+    const [servisVolne, setServisVolne] = useState([]);
+
+    const isManager = user?.role === 'ADMIN' || user?.role === 'VEDOUCI';
+    const muzeBlokovatServis = user?.servis_uroven === 'zadna' || user?.servis_uroven === 'zauceni';
 
     const defaultZaucovatelId = useMemo(
         () => (user?.id != null ? String(user.id) : ''),
@@ -71,6 +75,19 @@ function VyjezdPanel({ month, stores, user }) {
         }
     }, [month]);
 
+    const loadServisVolne = useCallback(async () => {
+        if (!muzeBlokovatServis) {
+            setServisVolne([]);
+            return;
+        }
+        try {
+            const payload = await shiftsAPI.listServisZauceniVolne();
+            setServisVolne(payload.polozky || []);
+        } catch {
+            setServisVolne([]);
+        }
+    }, [muzeBlokovatServis]);
+
     const loadKapacity = useCallback(async (prodejnaId) => {
         if (!canManageKapacituLocal) {
             setKapacity([]);
@@ -99,6 +116,10 @@ function VyjezdPanel({ month, stores, user }) {
     useEffect(() => {
         load();
     }, [load]);
+
+    useEffect(() => {
+        loadServisVolne();
+    }, [loadServisVolne, month]);
 
     useEffect(() => {
         loadKapacity(kapacitaProdejnaId);
@@ -244,19 +265,107 @@ function VyjezdPanel({ month, stores, user }) {
         await loadKapacity(value);
     };
 
+    const zablokovatServis = async (kapacitaId) => {
+        setBusy(true);
+        setError('');
+        setInfo('');
+        try {
+            const payload = await shiftsAPI.zablokovatServisZauceni(kapacitaId);
+            setServisVolne(payload.polozky || []);
+            await load();
+            setInfo('Termín zaučování je zablokovaný. Nahradí jeden klasický výjezd v měsíci.');
+        } catch (err) {
+            setError(err?.response?.data?.error || 'Termín se nepodařilo zablokovat.');
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const zrusitServis = async (navrhId) => {
+        setBusy(true);
+        setError('');
+        setInfo('');
+        try {
+            const payload = await shiftsAPI.zrusitServisZauceni(navrhId);
+            setServisVolne(payload.polozky || []);
+            await load();
+            setInfo('Blokace zaučování zrušena.');
+        } catch (err) {
+            setError(err?.response?.data?.error || 'Blokaci se nepodařilo zrušit.');
+        } finally {
+            setBusy(false);
+        }
+    };
+
     if (loading) {
         return <p className="vyjezd-panel__status">Načítám návrhy…</p>;
     }
 
     const skupiny = data?.skupiny || [];
     const bez = data?.bez_navrhu || [];
+    const muzeSpravovat = Boolean(data?.muze_spravovat) || isManager;
     const jeProsinec = String(month || '').endsWith('-12');
     const maNavrh = skupiny.some((skupina) => skupina.polozky.some((row) => row.stav === 'navrh'));
+    const volneServisMesic = servisVolne.filter((row) => String(row.mesic || '') === String(month || ''));
 
     return (
         <div className="vyjezd-panel">
             {error && <div className="vyjezd-panel__error" role="alert">{error}</div>}
             {info && <p className="vyjezd-panel__info">{info}</p>}
+
+            {!muzeSpravovat && (
+                <p className="vyjezd-panel__lead">
+                    Tady upravíš své výjezdy. Vedoucí pak založí směny do rozpisu.
+                </p>
+            )}
+
+            {muzeBlokovatServis && (
+                <section className="vyjezd-card vyjezd-card--servis-book">
+                    <header className="vyjezd-card__head">
+                        <strong>Zaučování servis – volné termíny</strong>
+                        <span>zablokováním nahradíš jeden klasický výjezd</span>
+                    </header>
+                    {volneServisMesic.length === 0 ? (
+                        <p className="vyjezd-panel__status">
+                            V tomto měsíci zatím není žádný volný termín zaučování.
+                        </p>
+                    ) : (
+                        volneServisMesic.map((row) => (
+                            <div key={row.id} className="vyjezd-kapacita__row">
+                                <span className="vyjezd-kapacita__datum">{row.datum}</span>
+                                <span>
+                                    {row.prodejna_nazev || 'prodejna'}
+                                    {row.zaucovatel_jmeno ? ` · zaučuje ${row.zaucovatel_jmeno}` : ''}
+                                    {row.moje_navrh_id
+                                        ? row.moje_stav === 'potvrzeno'
+                                            ? ' · tvoje směna'
+                                            : ' · zablokováno'
+                                        : ` · volno ${row.volno}/${row.kapacita}`}
+                                </span>
+                                {row.moje_navrh_id && row.moje_stav === 'navrh' ? (
+                                    <button
+                                        type="button"
+                                        className="btn-secondary"
+                                        disabled={busy}
+                                        onClick={() => zrusitServis(row.moje_navrh_id)}
+                                    >
+                                        Zrušit
+                                    </button>
+                                ) : !row.moje_navrh_id && row.volno > 0 ? (
+                                    <button
+                                        type="button"
+                                        className="btn-submit"
+                                        disabled={busy}
+                                        onClick={() => zablokovatServis(row.id)}
+                                    >
+                                        Zablokovat
+                                    </button>
+                                ) : null}
+                            </div>
+                        ))
+                    )}
+                </section>
+            )}
 
             {canManageKapacitu && (
                 <details className="vyjezd-card vyjezd-card--kapacita">
@@ -364,21 +473,27 @@ function VyjezdPanel({ month, stores, user }) {
                 </details>
             )}
 
-            <div className="vyjezd-panel__actions">
-                <button type="button" className="btn-secondary" onClick={navrhni} disabled={busy}>
-                    Navrhnout chybějící
-                </button>
-                <button type="button" className="btn-submit" onClick={potvrdit} disabled={busy || !maNavrh}>
-                    Založit směny
-                </button>
-            </div>
+            {muzeSpravovat && (
+                <div className="vyjezd-panel__actions">
+                    <button type="button" className="btn-secondary" onClick={navrhni} disabled={busy}>
+                        Navrhnout chybějící
+                    </button>
+                    <button type="button" className="btn-submit" onClick={potvrdit} disabled={busy || !maNavrh}>
+                        Založit směny
+                    </button>
+                </div>
+            )}
             {skupiny.length === 0 && (
-                <p className="vyjezd-panel__status">V tomto měsíci zatím není žádný návrh.</p>
+                <p className="vyjezd-panel__status">
+                    {muzeSpravovat
+                        ? 'V tomto měsíci zatím není žádný návrh.'
+                        : 'Zatím nemáš návrh výjezdu. Klasický výjezd založí vedoucí; zaučování servisu zablokuješ výše, pokud je volný termín.'}
+                </p>
             )}
             {skupiny.map((skupina) => (
                 <section key={skupina.user_id} className="vyjezd-card">
                     <header className="vyjezd-card__head">
-                        <strong>{skupina.jmeno}</strong>
+                        <strong>{muzeSpravovat ? skupina.jmeno : 'Moje výjezdy'}</strong>
                         <span>{skupina.domaci_prodejna}</span>
                     </header>
                     {skupina.polozky.map((row) => {
@@ -428,7 +543,7 @@ function VyjezdPanel({ month, stores, user }) {
                     })}
                 </section>
             ))}
-            {bez.length > 0 && (
+            {muzeSpravovat && bez.length > 0 && (
                 <p className="vyjezd-panel__missing">
                     {jeProsinec ? 'Bez návrhu' : 'Bez dvou návrhů'}: {bez.map((row) => row.jmeno).join(', ')}.
                 </p>

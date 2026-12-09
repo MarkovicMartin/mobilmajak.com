@@ -89,6 +89,15 @@
     color: var(--brand-navy, #0f172a);
 }
 
+.vyjezd-card--servis-book {
+    border-color: #bfdbfe;
+    background: #f8fbff;
+}
+
+.vyjezd-card--servis-book .vyjezd-panel__status {
+    margin: 8px 0 0;
+}
+
 .vyjezd-card--kapacita {
     border-color: #bfdbfe;
     background: #f8fbff;

@@ -466,6 +466,14 @@ class ServisZauceniKapacita(models.Model):
         related_name='servis_zauceni_kapacity',
     )
     kapacita = models.PositiveSmallIntegerField(default=1)
+    zaucovatel = models.ForeignKey(
+        WebUser,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='servis_zauceni_jako_zaucovatel',
+        verbose_name='Kdo zaučuje',
+    )
     vytvoril = models.ForeignKey(
         WebUser,
         on_delete=models.SET_NULL,

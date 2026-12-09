@@ -6,7 +6,7 @@ from django.test import TestCase
 from rest_framework.test import APIClient
 
 from shifts.models import Smena, VyjezdNavrh, VyjezdNotifikace
-from shifts.vyjezd import dopln_vyjezdy, due_months, store_key
+from shifts.vyjezd import dopln_vyjezdy, due_months, je_prodejce_vyjezdu, store_key
 from stores.models import Prodejna
 from stores.oteviraci_doba_utils import DNY_KLICE, default_oteviraci_doba
 from users.models import WebUser
@@ -276,3 +276,60 @@ class VyjezdNavrhTests(TestCase):
         row = res.data['vyjezdy']['2026-11-12'][0]
         self.assertEqual(row['user_id'], self.vsetin.id)
         self.assertTrue(row['navrh'])
+
+    def test_testovaci_prodejce_vidi_vyjezdy_ui(self):
+        """Excluded účet (prodejce test) není v návrzích, ale UI výjezdů mu funguje."""
+        test_user = self._user(91030, 'vyj.test', 'test', 'prodejce', self.stores['vsetin'])
+        self.assertFalse(je_prodejce_vyjezdu(test_user))
+        self.client.force_authenticate(user=test_user)
+        res = self.client.get('/api/shifts/vyjezdy/', {'mesic': '2026-11'})
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertFalse(res.data.get('muze_spravovat'))
+        self.assertEqual(res.data['skupiny'], [])
+
+    def test_prodejce_vidi_jen_sve_vyjezdy_a_muze_je_upravit(self):
+        WebUser.objects.filter(id__in=(self.globus.id, self.prerov.id)).update(aktivni=False)
+        dopln_vyjezdy(2026, 11, rng=random.Random(5))
+        moje = list(VyjezdNavrh.objects.filter(user=self.vsetin, stav='navrh').order_by('datum'))
+        cizi = VyjezdNavrh.objects.create(
+            user=self.prerov,
+            mesic=date(2026, 11, 1),
+            datum=date(2026, 11, 18),
+            prodejna=self.stores['vsetin'],
+            stav='navrh',
+        )
+        self.client.force_authenticate(user=self.vsetin)
+        res = self.client.get('/api/shifts/vyjezdy/', {'mesic': '2026-11'})
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertFalse(res.data.get('muze_spravovat'))
+        self.assertEqual(len(res.data['skupiny']), 1)
+        self.assertEqual(res.data['skupiny'][0]['user_id'], self.vsetin.id)
+        self.assertEqual(res.data['bez_navrhu'], [])
+
+        streda = next(
+            date(2026, 11, day)
+            for day in range(1, 31)
+            if date(2026, 11, day).weekday() == 2 and abs((date(2026, 11, day) - moje[1].datum).days) >= 2
+        )
+        ok = self.client.patch(
+            f'/api/shifts/vyjezdy/{moje[0].id}/',
+            {'datum': streda.isoformat(), 'prodejna_id': self.stores['sternberk'].id},
+            format='json',
+        )
+        self.assertEqual(ok.status_code, 200, ok.data)
+        moje[0].refresh_from_db()
+        self.assertEqual(moje[0].prodejna_id, self.stores['sternberk'].id)
+
+        forbidden = self.client.patch(
+            f'/api/shifts/vyjezdy/{cizi.id}/',
+            {'datum': streda.isoformat(), 'prodejna_id': self.stores['sternberk'].id},
+            format='json',
+        )
+        self.assertEqual(forbidden.status_code, 403)
+
+        potvrdit = self.client.post(
+            '/api/shifts/vyjezdy/potvrdit/',
+            {'mesic': '2026-11'},
+            format='json',
+        )
+        self.assertEqual(potvrdit.status_code, 403)
