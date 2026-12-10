@@ -58,9 +58,9 @@ export default function KategorieZboziAutomatizace() {
     return (
         <div>
             <p className="kz-note">
-                Jedno místo pro nedodělky karet. Sobotní běh bere skladem z Katalog / !Import / PARTNER PL
-                a prázdného dodavatele nastaví na PARTNER PL. Sem patří i starší fronta zakládání:
-                fotka, cena, popis, chybějící list, nejasná řada.
+                Jedno místo pro nedodělky karet. Nedělní běh v 0:15 bere skladem z Katalog / !Import / PARTNER PL,
+                prázdného dodavatele nastaví na PARTNER PL a u knížky/krytu doplní BARVA a TYP.
+                Sem patří i starší fronta zakládání: fotka, cena, popis, chybějící list, nejasná řada.
             </p>
             <div className="kz-filter">
                 <SegmentControl

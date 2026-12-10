@@ -1,3 +1,4 @@
+import mimetypes
 import os
 
 from django.db.models import Q
@@ -20,7 +21,7 @@ class KnowledgeDocumentViewSet(viewsets.ModelViewSet):
     http_method_names = ['get', 'post', 'patch', 'delete', 'head', 'options']
 
     def get_permissions(self):
-        if self.action in ('list', 'retrieve', 'download'):
+        if self.action in ('list', 'retrieve', 'download', 'view'):
             return [IsAuthenticated()]
         return [IsAuthenticated(), IsAdminRole()]
 
@@ -37,9 +38,7 @@ class KnowledgeDocumentViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         serializer.save(nahral=self.request.user)
 
-    @action(detail=True, methods=['get'], url_path='download')
-    def download(self, request, pk=None):
-        document = self.get_object()
+    def _file_response(self, document, *, as_attachment):
         if not document.soubor:
             raise Http404('Soubor chybí.')
         filename = document.original_filename or os.path.basename(document.soubor.name)
@@ -47,7 +46,22 @@ class KnowledgeDocumentViewSet(viewsets.ModelViewSet):
             handle = document.soubor.open('rb')
         except FileNotFoundError as exc:
             raise Http404('Soubor chybí.') from exc
-        return FileResponse(handle, as_attachment=True, filename=filename)
+        content_type, _ = mimetypes.guess_type(filename)
+        return FileResponse(
+            handle,
+            as_attachment=as_attachment,
+            filename=filename,
+            content_type=content_type or 'application/octet-stream',
+        )
+
+    @action(detail=True, methods=['get'], url_path='download')
+    def download(self, request, pk=None):
+        return self._file_response(self.get_object(), as_attachment=True)
+
+    @action(detail=True, methods=['get'], url_path='view')
+    def view(self, request, pk=None):
+        """Inline stream pro přehrání videa / náhled obrázku (session cookie)."""
+        return self._file_response(self.get_object(), as_attachment=False)
 
 
 class KnowledgeAskView(APIView):

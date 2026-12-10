@@ -292,7 +292,7 @@ class ZakladaniNedostatek(models.Model):
 
 
 class AutomatizaceKaretProblem(models.Model):
-    """Problém sobotního zpracování karet z !Import / PARTNER PL, který automat nezapisuje."""
+    """Problém nedělního zpracování karet z !Import / PARTNER PL, který automat nezapisuje."""
 
     TYP_CHOICES = ZakladaniNedostatek.TYP_CHOICES
     STAV_OTEVRENO = 'otevreno'

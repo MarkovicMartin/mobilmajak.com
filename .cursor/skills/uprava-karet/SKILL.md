@@ -37,7 +37,7 @@ Samostatný strom **Automatizace zakládání** má **K založení** a **Ke kont
 6. **Obrázky** — jen z webu dodavatele, bílé pozadí, přesně ten výrobek. U krytu a knížky musí výřez kamery sedět na daný model. Ilustrační foto je důvod pro Nezaloženo.
 7. **Krátký popis** — první věty popisu. Kryty, knížky a skla: text z webu dodavatele. Cizí jazyk přelož.
 8. **Popis** — věty z krátkého popisu a pak celý text.
-9. **Parametry** — jen u telefonů (gsmarena.com, případně Alza nebo CZC). U pouzdra a krytu jen BARVA a TYP.
+9. **Parametry** — jen u telefonů (gsmarena.com, případně Alza nebo CZC). U pouzdra a krytu jen BARVA a TYP; bez nich karta nesmí do Ke kontrole.
 
 ## Ceny
 
@@ -109,15 +109,24 @@ Parametry ber z gsmarena.com a vyplň jen ty, které už na kartách jsou: Barva
 
 ## Kontrola před přesunem
 
-Karta smí do Ke kontrole, jen když sedí název, výrobce, dodavatel dané složky, obě ceny, váha, vlastní fotka, oba popisy a kategorie. U telefonu navíc parametry a jedna karta na barvu a paměť. Hlavní kategorie je Ke kontrole prodejny.
+Karta smí do Ke kontrole, jen když sedí název, výrobce, dodavatel dané složky, obě ceny, váha, vlastní fotka, oba popisy a kategorie. U knížky a krytu navíc BARVA a TYP. U telefonu navíc parametry a jedna karta na barvu a paměť. Hlavní kategorie je Ke kontrole prodejny.
 
 Výstup dávky: u každé karty odkaz do Symplia, nový název, prodejní cena, e-shopová cena, odkud ceny jsou, e-shopové listy, nebo důvod Nezaloženo / ponecháno ve frontě.
 
 ## Týdenní běh
 
-Jednou týdně, v sobotu večer po zavření prodejen, projdi jen **Katalog / !Import / PARTNER PL** (kategorie 201) a jen karty skladem. Ostatní složky a karty bez skladu nech. U karty skladem nastav prázdného dodavatele na PARTNER PL a dál použij postup v tomto souboru. Hotovou kartu přesuň do Ke kontrole (15563): puntík tam, e-shopové listy přidané. Do e-shopu jako hlavní kategorii kartu nepřesouvej.
+Jednou týdně **v neděli v 0:15** (po noční kontrole kategorií ve 23:30), projdi jen **Katalog / !Import / PARTNER PL** (kategorie 201) a jen karty skladem. Ostatní složky a karty bez skladu nech. U karty skladem nastav prázdného dodavatele na PARTNER PL a dál použij postup v tomto souboru. U knížky a krytu vždy doplň parametry BARVA a TYP. Hotovou kartu přesuň do Ke kontrole (15563): puntík tam, e-shopové listy přidané. Do e-shopu jako hlavní kategorii kartu nepřesouvej.
 
 Přihlášení do Symplia běží na serveru stejným Chrome jako noční importy. Fotku z webu dodavatele, volný popis a kartu, u které řada nebo list není jistý, automat nedoplňuje a kartu ve složce nechá.
+
+Příkaz:
+
+```
+./scripts/backend-run.sh manage.py zakladani_partner_tyden
+./scripts/backend-run.sh manage.py zakladani_partner_tyden --zapis
+```
+
+Cron: `scripts/install-zakladani-partner-cron.sh` (až po dry-run). Log: `logs/zakladani-partner.log`.
 
 Takový problém zapiš do Kategorie zboží → Automatizace karet, ne do chatu:
 

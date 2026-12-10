@@ -1,4 +1,4 @@
-"""Problémy sobotního zpracování karet z !Import / PARTNER PL."""
+"""Problémy nedělního zpracování karet z !Import / PARTNER PL."""
 from django.test import TestCase
 from rest_framework.test import APIClient
 

@@ -121,7 +121,7 @@ const KnowledgeModule = () => {
         <div className="knowledge-module">
             <PageHeader
                 title="Znalostní báze"
-                subtitle="Dokumenty pro celý tým. Nahrávat může jen administrátor."
+                subtitle="Dokumenty a videa pro celý tým. Nahrávat může jen administrátor."
             />
             <div className="knowledge-tabs" role="tablist">
                 <button type="button" className={tab === 'docs' ? 'is-active' : ''} onClick={() => setTab('docs')}>
@@ -174,10 +174,10 @@ const KnowledgeModule = () => {
                                 />
                             </label>
                             <label>
-                                Soubor (PDF, DOCX, TXT nebo obrázek)
+                                Soubor (PDF, DOCX, TXT, obrázek nebo video do 200 MB)
                                 <input
                                     type="file"
-                                    accept=".pdf,.docx,.txt,.png,.jpg,.jpeg,.gif,.webp"
+                                    accept=".pdf,.docx,.txt,.png,.jpg,.jpeg,.gif,.webp,.mp4,.webm,.mov,.m4v,.ogg,video/*"
                                     onChange={(event) => setForm({ ...form, soubor: event.target.files?.[0] || null })}
                                 />
                             </label>
@@ -236,10 +236,33 @@ const KnowledgeModule = () => {
                                 <div className="knowledge-card__meta">
                                     {doc.original_filename}
                                     {doc.nahral_jmeno ? ` · ${doc.nahral_jmeno}` : ''}
-                                    {doc.has_text ? ' · text k vyhledání' : ' · jen ke stažení'}
+                                    {doc.media_kind === 'video'
+                                        ? ' · video'
+                                        : doc.media_kind === 'image'
+                                            ? ' · obrázek'
+                                            : doc.has_text
+                                                ? ' · text k vyhledání'
+                                                : ' · jen ke stažení'}
                                     {admin && !doc.aktivni ? ' · skrytý' : ''}
                                 </div>
                                 {doc.popis && <p>{doc.popis}</p>}
+                                {doc.media_kind === 'video' && (
+                                    <video
+                                        className="knowledge-card__video"
+                                        controls
+                                        preload="metadata"
+                                        src={doc.view_path || `/api/knowledge/documents/${doc.id}/view/`}
+                                    >
+                                        Váš prohlížeč nepodporuje přehrávání videa.
+                                    </video>
+                                )}
+                                {doc.media_kind === 'image' && (
+                                    <img
+                                        className="knowledge-card__image"
+                                        src={doc.view_path || `/api/knowledge/documents/${doc.id}/view/`}
+                                        alt={doc.nazev}
+                                    />
+                                )}
                                 <div className="knowledge-card__actions">
                                     <button type="button" className="btn btn--secondary" onClick={() => download(doc)}>Stáhnout</button>
                                     {admin && (

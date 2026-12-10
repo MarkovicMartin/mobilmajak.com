@@ -1,4 +1,4 @@
-"""Zápis problému sobotního zpracování karet. Do Symplia nezapisuje a cron nenasazuje."""
+"""Zápis problému nedělního zpracování karet. Do Symplia nezapisuje a cron nenasazuje."""
 import json
 
 from django.core.management.base import BaseCommand, CommandError

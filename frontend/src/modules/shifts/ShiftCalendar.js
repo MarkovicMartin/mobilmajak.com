@@ -551,7 +551,7 @@ function ShiftCalendar({
             {muzeBlokovatServis && servisVolne.length > 0 && (
                 <div className="servis-zauceni-banner">
                     <strong>Volné termíny zaučování servis</strong>
-                    <p>Zablokováním nahradíš jeden klasický výjezd v daném měsíci.</p>
+                    <p>Zablokováním nahradíš jeden klasický výjezd v daném měsíci. Přihlášení lze nejpozději 7 dní před zaučením.</p>
                     {servisError && <div className="servis-zauceni-banner__error">{servisError}</div>}
                     <ul className="servis-zauceni-banner__list">
                         {servisVolne.map((row) => (
@@ -575,7 +575,7 @@ function ShiftCalendar({
                                     >
                                         Zrušit
                                     </button>
-                                ) : !row.moje_navrh_id && row.volno > 0 ? (
+                                ) : !row.moje_navrh_id && row.volno > 0 && row.lze_prihlasit !== false ? (
                                     <button
                                         type="button"
                                         className="btn-submit"

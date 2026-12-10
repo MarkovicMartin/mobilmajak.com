@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+import logging
+from datetime import date, datetime, timedelta
 
 from django.db import transaction
 from django.db.models import Count, Q
+from django.utils import timezone
 
 from shifts.models import ServisZauceniKapacita, VyjezdNavrh
 from shifts.vyjezd import (
@@ -22,7 +24,11 @@ from shifts.vyjezd import (
 from stores.models import Prodejna
 from users.models import WebUser
 
+logger = logging.getLogger(__name__)
+
 SERVIS_UROVNE_ZAUCENI = frozenset({'zadna', 'zauceni'})
+# Přihlášení na termín jde nejpozději tolik dní před zaučením.
+MIN_DNU_PRED_PRIHLASENIM = 7
 # Prodejny, kde se dá otevřít kapacita zaučování.
 ZAUCENI_PRODEJNY = frozenset({'globus', 'zlin'})
 # Série zaučovatelů (výchozí při přidání = přihlášený uživatel).
@@ -161,6 +167,108 @@ def obsazeno_pocet(kapacita: ServisZauceniKapacita) -> int:
 
 def volnych_mist(kapacita: ServisZauceniKapacita) -> int:
     return max(0, kapacita.kapacita - obsazeno_pocet(kapacita))
+
+
+def lze_prihlasit(datum: date, dnes: date | None = None) -> bool:
+    dnes = dnes or date.today()
+    return (datum - dnes).days >= MIN_DNU_PRED_PRIHLASENIM
+
+
+def _datum_text(day: date) -> str:
+    return f'{day.day}. {day.month}. {day.year}'
+
+
+def _slack_uzivateli(user: WebUser | None, text: str) -> bool:
+    if not user or not text:
+        return False
+    from tasks.slack_notify import send_slack_dm, slack_user_id_for_web_user
+
+    slack_id = slack_user_id_for_web_user(user)
+    if not slack_id:
+        logger.warning('Slack zaučení: chybí Slack ID pro uživatele #%s', user.id)
+        return False
+    return bool(send_slack_dm(slack_id, text))
+
+
+def notifikuj_prihlaseni(navrh: VyjezdNavrh, slot: ServisZauceniKapacita | None = None) -> bool:
+    """DM zaučovateli, že se někdo přihlásil na jeho termín."""
+    slot = slot or navrh.kapacita
+    zaucovatel = _zaucovatel_for_slot(slot) if slot else None
+    if not zaucovatel or zaucovatel.id == navrh.user_id:
+        return False
+    prodejna = navrh.prodejna.nazev if navrh.prodejna_id else ''
+    text = (
+        f'{_jmeno(navrh.user)} se přihlásil na tvé zaučování servisu '
+        f'{_datum_text(navrh.datum)}'
+        + (f' ({prodejna}).' if prodejna else '.')
+    )
+    try:
+        return _slack_uzivateli(zaucovatel, text)
+    except Exception:
+        logger.exception('Slack při přihlášení na zaučení selhal (návrh #%s)', navrh.id)
+        return False
+
+
+def _text_pripomenuti(navrhy: list[VyjezdNavrh]) -> str:
+    den = _datum_text(navrhy[0].datum)
+    podle_prodejny: dict[str, list[str]] = {}
+    for navrh in navrhy:
+        nazev = navrh.prodejna.nazev if navrh.prodejna_id else 'prodejna'
+        podle_prodejny.setdefault(nazev, []).append(_jmeno(navrh.user))
+    if len(podle_prodejny) == 1:
+        nazev, lide = next(iter(podle_prodejny.items()))
+        return f'Zítra {den} máš zaučování servisu na {nazev}: {", ".join(lide)}.'
+    radky = [f'Zítra {den} máš zaučování servisu:']
+    for nazev, lide in podle_prodejny.items():
+        radky.append(f'• {nazev}: {", ".join(lide)}')
+    return '\n'.join(radky)
+
+
+def pripomen_zauceni_den_pred(dnes: date | None = None, *, odeslat: bool = True) -> dict:
+    """Den před směnou pošle zaučovateli Slack, kdo je přihlášený."""
+    dnes = dnes or date.today()
+    zitra = dnes + timedelta(days=1)
+    rows = list(
+        VyjezdNavrh.objects.filter(
+            typ=VyjezdNavrh.TYP_SERVIS_ZAUCENI,
+            stav__in=(VyjezdNavrh.STAV_NAVRH, VyjezdNavrh.STAV_POTVRZENO),
+            datum=zitra,
+            slack_den_pred_at__isnull=True,
+        ).select_related(
+            'user', 'prodejna',
+            'kapacita__zaucovatel', 'kapacita__vytvoril', 'kapacita__prodejna',
+        )
+    )
+    skupiny: dict[int, dict] = {}
+    for navrh in rows:
+        slot = navrh.kapacita
+        zaucovatel = _zaucovatel_for_slot(slot) if slot else None
+        if not zaucovatel or zaucovatel.id == navrh.user_id:
+            continue
+        skupiny.setdefault(zaucovatel.id, {'user': zaucovatel, 'navrhy': []})['navrhy'].append(navrh)
+
+    odeslano = 0
+    zpravy = []
+    for bucket in skupiny.values():
+        text = _text_pripomenuti(bucket['navrhy'])
+        zpravy.append(text)
+        if not odeslat:
+            continue
+        try:
+            ok = _slack_uzivateli(bucket['user'], text)
+        except Exception:
+            logger.exception(
+                'Slack připomínka zaučení selhala pro uživatele #%s',
+                bucket['user'].id,
+            )
+            ok = False
+        if not ok:
+            continue
+        VyjezdNavrh.objects.filter(id__in=[n.id for n in bucket['navrhy']]).update(
+            slack_den_pred_at=timezone.now(),
+        )
+        odeslano += 1
+    return {'skupin': len(skupiny), 'odeslano': odeslano, 'zpravy': zpravy}
 
 
 def _serialize_kapacita(row: ServisZauceniKapacita, *, with_bookings: bool = True) -> dict:
@@ -405,6 +513,9 @@ def seznam_volnych(user) -> dict:
         occupied = row.obsazeno_count or 0
         free = max(0, row.kapacita - occupied)
         mine = moje.get(row.id)
+        otevrene = lze_prihlasit(row.datum, today)
+        if not otevrene and not mine:
+            continue
         if free <= 0 and not mine:
             continue
         item = {
@@ -415,6 +526,7 @@ def seznam_volnych(user) -> dict:
             'kapacita': row.kapacita,
             'obsazeno': occupied,
             'volno': free,
+            'lze_prihlasit': otevrene,
             'moje_navrh_id': mine.id if mine else None,
             'moje_stav': mine.stav if mine else None,
             'mesic': f'{row.datum.year:04d}-{row.datum.month:02d}',
@@ -422,7 +534,11 @@ def seznam_volnych(user) -> dict:
         }
         item.update(_zaucovatel_payload_user(_zaucovatel_for_slot(row)))
         polozky.append(item)
-    return {'polozky': polozky, 'muze_blokovat': True}
+    return {
+        'polozky': polozky,
+        'muze_blokovat': True,
+        'prihlaseni_nejpozdeji_dni': MIN_DNU_PRED_PRIHLASENIM,
+    }
 
 
 def zablokovat(user, kapacita_id: int) -> VyjezdNavrh:
@@ -439,6 +555,10 @@ def zablokovat(user, kapacita_id: int) -> VyjezdNavrh:
         raise ServisZauceniChyba('Termín musí být na Globusu nebo Zlíně.')
     if slot.datum < date.today():
         raise ServisZauceniChyba('Termín už prošel.')
+    if not lze_prihlasit(slot.datum):
+        raise ServisZauceniChyba(
+            f'Přihlášení lze nejpozději {MIN_DNU_PRED_PRIHLASENIM} dní před zaučením.'
+        )
     if not store_open_on(slot.prodejna, slot.datum):
         raise ServisZauceniChyba(f'{slot.prodejna.nazev} má ten den zavřeno.')
 
@@ -491,7 +611,8 @@ def zablokovat(user, kapacita_id: int) -> VyjezdNavrh:
             stav=VyjezdNavrh.STAV_NAVRH,
         )
         notifikuj_zmenu(navrh)
-        return navrh
+    notifikuj_prihlaseni(navrh, slot)
+    return navrh
 
 
 def zrusit_blokaci(user, navrh_id: int) -> None:

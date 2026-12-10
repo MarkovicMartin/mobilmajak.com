@@ -1,4 +1,4 @@
-"""Problémy sobotního zpracování karet z kategorie 201, !Import / PARTNER PL."""
+"""Problémy nedělního zpracování karet z kategorie 201, !Import / PARTNER PL."""
 import re
 
 from django.utils import timezone

@@ -13,7 +13,7 @@ def knowledge_upload_path(instance, filename):
 
 
 class KnowledgeDocument(models.Model):
-    """Soubor ve znalostní bázi. Text z PDF, DOCX a TXT je v extracted_text."""
+    """Soubor ve znalostní bázi. Text z PDF, DOCX a TXT je v extracted_text; videa/obrázky jen ke stažení/přehrání."""
 
     nazev = models.CharField(max_length=255, verbose_name='Název')
     popis = models.TextField(blank=True, default='', verbose_name='Popis')

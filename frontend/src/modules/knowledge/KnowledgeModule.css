@@ -88,6 +88,21 @@
     margin-top: 0.15rem;
 }
 
+.knowledge-card__video,
+.knowledge-card__image {
+    display: block;
+    width: 100%;
+    max-width: 40rem;
+    margin-top: 0.65rem;
+    border-radius: 6px;
+    background: #0f172a;
+}
+
+.knowledge-card__image {
+    height: auto;
+    background: transparent;
+}
+
 .knowledge-card__actions,
 .daily-duties-card__actions,
 .knowledge-form__actions,

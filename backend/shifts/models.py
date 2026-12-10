@@ -445,6 +445,11 @@ class VyjezdNavrh(models.Model):
     )
     vytvoreno = SafeDateTimeField(auto_now_add=True)
     upraveno = SafeDateTimeField(auto_now=True)
+    slack_den_pred_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name='Slack připomínka den před směnou',
+    )
 
     class Meta:
         db_table = 'WEB_VYJEZD_NAVRH'

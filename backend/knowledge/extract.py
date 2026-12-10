@@ -1,4 +1,4 @@
-"""Vytěžení textu z PDF, DOCX a TXT. Obrázky bez OCR."""
+"""Vytěžení textu z PDF, DOCX a TXT. Obrázky a videa bez OCR/přepisu."""
 import os
 import zipfile
 from io import BytesIO
@@ -7,8 +7,9 @@ from xml.etree import ElementTree as ET
 MAX_EXTRACT_CHARS = 200_000
 
 IMAGE_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg', '.heic'}
+VIDEO_EXTENSIONS = {'.mp4', '.webm', '.mov', '.m4v', '.ogg'}
 TEXT_EXTENSIONS = {'.pdf', '.docx', '.txt'}
-ALLOWED_EXTENSIONS = IMAGE_EXTENSIONS | TEXT_EXTENSIONS
+ALLOWED_EXTENSIONS = IMAGE_EXTENSIONS | VIDEO_EXTENSIONS | TEXT_EXTENSIONS
 
 _W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
 
@@ -19,9 +20,18 @@ def extension_of(filename: str) -> str:
     return '.' + filename.rsplit('.', 1)[-1].lower()
 
 
+def media_kind_of(filename: str) -> str:
+    ext = extension_of(filename)
+    if ext in VIDEO_EXTENSIONS:
+        return 'video'
+    if ext in IMAGE_EXTENSIONS:
+        return 'image'
+    return 'document'
+
+
 def extract_text(data: bytes, filename: str) -> str:
     ext = extension_of(filename)
-    if ext in IMAGE_EXTENSIONS or not data:
+    if ext in IMAGE_EXTENSIONS or ext in VIDEO_EXTENSIONS or not data:
         return ''
     try:
         if ext == '.txt':

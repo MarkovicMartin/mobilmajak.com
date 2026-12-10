@@ -124,6 +124,23 @@ class KnowledgeApiTests(TestCase):
         self.assertEqual(image.status_code, 201, image.data)
         self.assertEqual(KnowledgeDocument.objects.get(pk=image.data['id']).extracted_text, '')
         self.assertFalse(image.data['has_text'])
+        self.assertEqual(image.data['media_kind'], 'image')
+        self.assertTrue(image.data['view_path'].endswith('/view/'))
+
+    def test_video_upload_and_inline_view(self):
+        # Minimální „soubor“ s příponou mp4 – typ jen podle přípony, obsah se netěží.
+        video = self._upload('Skoleni', b'fake-mp4-bytes', 'video/mp4', 'skoleni.mp4')
+        self.assertEqual(video.status_code, 201, video.data)
+        self.assertEqual(video.data['media_kind'], 'video')
+        self.assertFalse(video.data['has_text'])
+        self.assertEqual(KnowledgeDocument.objects.get(pk=video.data['id']).extracted_text, '')
+
+        self.client.force_authenticate(user=self.seller)
+        viewed = self.client.get(f"/api/knowledge/documents/{video.data['id']}/view/")
+        self.assertEqual(viewed.status_code, 200)
+        self.assertIn(b'fake-mp4-bytes', b''.join(viewed.streaming_content))
+        disposition = viewed.get('Content-Disposition', '')
+        self.assertNotIn('attachment', disposition.lower())
 
     def test_extract_helpers(self):
         self.assertIn('Reklamace', extract_text(_pdf('Reklamace z pdf'), 'a.pdf'))

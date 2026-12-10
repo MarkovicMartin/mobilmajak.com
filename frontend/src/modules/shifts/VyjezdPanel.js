@@ -325,6 +325,9 @@ function VyjezdPanel({ month, stores, user }) {
                         <strong>Zaučování servis – volné termíny</strong>
                         <span>zablokováním nahradíš jeden klasický výjezd</span>
                     </header>
+                    <p className="vyjezd-panel__status">
+                        Přihlášení lze nejpozději 7 dní před zaučením.
+                    </p>
                     {volneServisMesic.length === 0 ? (
                         <p className="vyjezd-panel__status">
                             V tomto měsíci zatím není žádný volný termín zaučování.
@@ -351,7 +354,7 @@ function VyjezdPanel({ month, stores, user }) {
                                     >
                                         Zrušit
                                     </button>
-                                ) : !row.moje_navrh_id && row.volno > 0 ? (
+                                ) : !row.moje_navrh_id && row.volno > 0 && row.lze_prihlasit !== false ? (
                                     <button
                                         type="button"
                                         className="btn-submit"
@@ -408,7 +411,7 @@ function VyjezdPanel({ month, stores, user }) {
                                 onChange={(value) => setZaucovatelId(value)}
                             />
                             <p className="vyjezd-kapacita__hint">
-                                Při přidání se předvybere tvé jméno.
+                                Při přidání se předvybere tvé jméno. Na Slack ti přijde přihlášení a ještě připomínka den před směnou. Lidé se hlásí nejpozději 7 dní předem.
                             </p>
                         </div>
                         <div className="vyjezd-kapacita__calendar">

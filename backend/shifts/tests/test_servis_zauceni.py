@@ -5,7 +5,13 @@ from django.test import TestCase
 from rest_framework.test import APIClient
 
 from shifts.models import Smena, VyjezdNavrh
-from shifts.servis_zauceni import ServisZauceniChyba, zaloz_kapacitu, zablokovat
+from shifts.servis_zauceni import (
+    ServisZauceniChyba,
+    pripomen_zauceni_den_pred,
+    seznam_volnych,
+    zaloz_kapacitu,
+    zablokovat,
+)
 from shifts.vyjezd import potvrdit_navrh, store_key
 from stores.models import Prodejna
 from stores.oteviraci_doba_utils import DNY_KLICE, default_oteviraci_doba
@@ -307,3 +313,52 @@ class ServisZauceniTests(TestCase):
             with self.assertRaises(ServisZauceniChyba) as ctx:
                 zablokovat(self.zadna, slot.id)
         self.assertIn('potvrzen', str(ctx.exception).lower())
+
+    def test_prihlaseni_nejpozdeji_7_dni(self):
+        brzy = self._make_slot(day=date(2026, 11, 16))
+        with self._freeze_today():
+            with self.assertRaises(ServisZauceniChyba) as ctx:
+                zablokovat(self.zauceni, brzy.id)
+            volne = seznam_volnych(self.zauceni)
+        self.assertIn('7 dní', str(ctx.exception))
+        self.assertFalse(any(row['id'] == brzy.id for row in volne['polozky']))
+
+        vcas = self._make_slot(day=date(2026, 11, 17))
+        with self._freeze_today():
+            navrh = zablokovat(self.zauceni, vcas.id)
+        self.assertEqual(navrh.datum, date(2026, 11, 17))
+
+    def test_slack_pri_prihlaseni_a_den_pred(self):
+        slot = self._make_slot()
+        with self._freeze_today(), \
+                mock.patch('tasks.slack_notify.slack_user_id_for_web_user', return_value='UGAB'), \
+                mock.patch('tasks.slack_notify.send_slack_dm', return_value=True) as dm:
+            zablokovat(self.zauceni, slot.id)
+        self.assertEqual(dm.call_args[0][0], 'UGAB')
+        self.assertIn('Zaučený Petr', dm.call_args[0][1])
+        self.assertIn('20. 11. 2026', dm.call_args[0][1])
+        self.assertIn('Globus', dm.call_args[0][1])
+
+        zitra = date(2026, 11, 11)
+        slot_zitra = self._make_slot(day=zitra)
+        navrh = VyjezdNavrh.objects.create(
+            user=self.zadna,
+            mesic=date(2026, 11, 1),
+            datum=zitra,
+            prodejna=self.globus_store,
+            typ=VyjezdNavrh.TYP_SERVIS_ZAUCENI,
+            kapacita=slot_zitra,
+            stav=VyjezdNavrh.STAV_NAVRH,
+        )
+        with mock.patch('tasks.slack_notify.slack_user_id_for_web_user', return_value='UGAB'), \
+                mock.patch('tasks.slack_notify.send_slack_dm', return_value=True) as dm:
+            poprve = pripomen_zauceni_den_pred(self.today)
+        self.assertEqual(poprve['odeslano'], 1)
+        self.assertIn('Bezservisu Jana', poprve['zpravy'][0])
+        self.assertIn('11. 11. 2026', poprve['zpravy'][0])
+        navrh.refresh_from_db()
+        self.assertIsNotNone(navrh.slack_den_pred_at)
+        with mock.patch('tasks.slack_notify.send_slack_dm', return_value=True) as dm:
+            podruhe = pripomen_zauceni_den_pred(self.today)
+        self.assertEqual(podruhe['odeslano'], 0)
+        self.assertFalse(dm.called)
